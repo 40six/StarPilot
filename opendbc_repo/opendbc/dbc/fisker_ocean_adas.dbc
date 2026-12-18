@@ -526,6 +526,12 @@ BO_ 1300 MFS_0x514: 8 GW
  SG_ MFS_Ri_Fail : 49|2@0+ (1,0) [0|3] ""  ADAS
  SG_ MFS_Le_Fail : 51|2@0+ (1,0) [0|3] ""  ADASBUS_Virtual_ECU
 
+BO_ 903 HOD_0x387: 8 GW
+ SG_ HOD_387_Byte0 : 7|8@0+ (1,0) [0|255] ""  ADAS
+ SG_ HOD_387_Seq : 11|4@0+ (1,0) [0|15] ""  ADAS
+ SG_ HOD_HandsOnSts : 13|2@0+ (1,0) [0|3] ""  ADAS
+ SG_ HOD_HandsOffFlag : 19|1@0+ (1,0) [0|1] ""  ADAS
+
 BO_ 1322 ICC_0x52A: 8 ICC
  SG_ ICC_0x52ACheckSum : 7|8@0+ (1,0) [0|255] ""  ADAS,FCM
  SG_ ICC_0x52AAliveCounter : 11|4@0+ (1,0) [0|14] ""  ADAS,FCM
@@ -1030,6 +1036,9 @@ CM_ SG_ 1329 ICC_DispFlt "Instrument display failure";
 CM_ SG_ 1329 ICC_WorkshopMode "Setting by customer over display before he wants to tow the vehicle (=Rescue (Workshop Mode)";
 
 ";
+CM_ BO_ 903 "Capacitive steering-wheel hands-on detection (reverse engineered 2026-12-18, 5 Hz, bus 0). Byte 0 is probably an E2E checksum and the low nibble of byte 1 a counter; their names avoid the parser's automatic checks because the E2E data ID is unknown.";
+CM_ SG_ 903 HOD_HandsOnSts "1 = hands on the rim, 2 = hands off (confirmed by live reads).";
+CM_ SG_ 903 HOD_HandsOffFlag "0 = hands on, 1 = hands off; always the inverse of HandsOnSts in captures.";
 BA_DEF_  "E2EP01DataIdNibbleOffset" INT 0 65535;
 BA_DEF_ SG_  "GenSigTimeoutMsg_GW_TBUS" INT 0 0;
 BA_DEF_ SG_  "NWMWakeupAllowed" ENUM  "No","Yes";
@@ -3514,4 +3523,4 @@ CM_ SG_ 280 ADAS_118_Rsv_B5 "Not in the FM29 matrix: 3 on every stock frame in t
 CM_ SG_ 280 ADAS_AEB_DecelReq "The stock ADAS idles this at raw 0x80D2 (+0.1 m/s2), not at raw 0 (-16 m/s2). Only meaningful while ADAS_AEB_ActvTyp is not Not_Active.";
 CM_ SG_ 289 ADAS_121_Rsv_B1 "Not in the FM29 matrix: 3 on every stock frame in the car logs (all-ones fill).";
 CM_ SG_ 289 ADAS_LgtCtrl_AccelVld "The stock ADAS sends Valid (1) on every frame, including with ACC in standby and zero accel.";
-
+VAL_ 903 HOD_HandsOnSts 1 "Hands_on" 2 "Hands_off" ;

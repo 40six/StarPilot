@@ -612,7 +612,8 @@ def test_hard_push_releases_and_resumes_mid_turn(car):
     return (({a: d for a, d, b in frames if b == CANBUS.pt})[0x1C0][3] >> 6) & 3, frames
 
   assert req(-1.0, 5)[0] == 1                          # leaning on it: still active (follow)
-  assert req(-3.5, 2)[0] == 0                          # hard push: released
+  assert req(-3.5, ccmod.FOLLOW_RELEASE_FRAMES - 1)[0] == 1   # not sustained long enough yet
+  assert req(-3.5, 2)[0] == 0                          # sustained hard push: released
   assert req(-1.0, ccmod.FOLLOW_RESUME_FRAMES - 2)[0] == 0   # easing, not long enough yet
   r, frames = req(-1.0, 3)
   assert r == 1                                        # resumed mid-turn
@@ -684,3 +685,73 @@ def test_angle_comp_does_not_learn_in_curves(car):
   controller, cs = _comp_controller(car)
   _run_comp(controller, cs, 300, meas=-1.0, desired=0.0, lat_accel=1.0)
   assert controller.angle_comp == 0.0
+
+
+def _hod_frame(packer, on):
+  return packer.make_can_msg('HOD_0x387', CANBUS.pt, {'HOD_HandsOnSts': 1 if on else 2, 'HOD_HandsOffFlag': 0 if on else 1})
+
+
+def test_hands_on_sensor_decoding_and_staleness(car):
+  cp, cs = car
+  parsers = cs.get_can_parsers(cp)
+  packer = CANPacker(DBC[CAR.FISKER_OCEAN][Bus.pt])
+  t = [0]
+
+  def step(frames):
+    t[0] += 10_000_000
+    for parser in parsers.values():
+      parser.update([(t[0], frames)])
+    cs.update(parsers)
+    return cs.hands_on_known, cs.hands_on
+
+  eps = packer.make_can_msg('EPS_0x1C4', CANBUS.pt, {'EPS_DrvrIntvSteerWhlVld': 1})
+  assert step([eps]) == (False, False)                       # never seen -> unknown
+  assert step([eps, _hod_frame(packer, True)]) == (True, True)
+  assert step([eps, _hod_frame(packer, False)]) == (True, False)
+  # Inconsistent fields -> unknown
+  bad = packer.make_can_msg('HOD_0x387', CANBUS.pt, {'HOD_HandsOnSts': 1, 'HOD_HandsOffFlag': 1})
+  assert step([eps, bad]) == (False, False)
+  assert step([eps, _hod_frame(packer, True)]) == (True, True)
+  # Frames stop: still known for a missed frame or two, unknown once stale; CAN stays valid (optional message).
+  for _ in range(20):
+    step([eps])
+  assert cs.hands_on_known
+  for _ in range(40):
+    step([eps])
+  assert not cs.hands_on_known and not cs.hands_on
+
+
+def test_bump_spike_does_not_release(car):
+  # A short column-torque spike from a bump stays engaged, hands on or not; with the sensor reporting hands off
+  # even a sustained spike is ignored; with the sensor unknown, release falls back to torque alone.
+  controller, cs = _comp_controller(car)
+  cc = structs.CarControl(latActive=True)
+
+  def req(torque, ticks, known, on):
+    cs.hands_on_known, cs.hands_on = known, on
+    cs.out = structs.CarState(steeringAngleDeg=-5.0, vEgoRaw=25.0, steeringTorque=torque)
+    for _ in range(ticks):
+      _, frames = controller.update(cc.as_reader(), cs, 0)
+    return (({a: d for a, d, b in frames if b == CANBUS.pt})[0x1C0][3] >> 6) & 3
+
+  assert req(0.0, 30, True, True) == 1
+  assert req(5.0, 8, True, True) == 1                  # 80 ms jolt: no release
+  assert req(0.0, 5, True, True) == 1
+  assert req(5.0, 40, True, False) == 1                # hands off: a bump, never a release
+  assert req(0.0, 5, True, False) == 1
+  assert req(5.0, ccmod.FOLLOW_RELEASE_FRAMES + 1, False, False) == 0   # sensor unknown: torque decides
+
+
+def test_touch_softens_authority(car):
+  # Hands on the rim: authority starts at FOLLOW_TQ_START_HANDS_ON instead of FOLLOW_TQ_START, so a light input
+  # already yields; resting hands (~0 Nm) do not loosen the hold, and the touch alone never releases.
+  controller, cs = _comp_controller(car)
+  cc = structs.CarControl(latActive=True)
+  light = (ccmod.FOLLOW_TQ_START_HANDS_ON + ccmod.FOLLOW_TQ_START) / 2
+  for on, torque, softened in ((False, light, False), (True, light, True), (True, 0.0, False)):
+    cs.hands_on_known, cs.hands_on = True, on
+    controller.follow_blend = 1.0
+    cs.out = structs.CarState(steeringAngleDeg=-3.0, vEgoRaw=20.0, steeringTorque=torque)
+    controller.update(cc.as_reader(), cs, 0)
+    assert (controller.follow_blend < 0.99) == softened, (on, torque)
+  assert not controller.hard_override

@@ -77,6 +77,8 @@ def _is_pressed(sig: str, cur: int) -> bool:
 # rejects isolated single-frame CAN noise; a real abort trips it in ~30 ms. Tracked
 # live (never latched) so it clears when the EPS recovers and the driver re-engages.
 EPS_HARD_FAULT_DISENGAGE_FRAMES = 3
+# HOD_0x387 (hands-on sensor, 5 Hz): unknown after this many carstate updates (100 Hz) without a new frame.
+HOD_STALE_UPDATES = 50
 
 
 # Every signal in ICC_0x52A. Enumerated once here so carstate snapshots the whole frame
@@ -204,6 +206,13 @@ class CarState(CarStateBase):
     # steeringPressed is sensitive (light touch) for auto-lane-change / UI; this is
     # conservative (real overpower) for the EPS release in carcontroller. See update().
     self.driver_intervening = False
+    # Capacitive hands-on-wheel sensor (HOD_0x387, 5 Hz, bus 0). hands_on is True only for a fresh, self-consistent
+    # frame saying hands on; hands_on_known is False when the frame is missing, stale or inconsistent, so callers
+    # can fall back to torque-only behaviour.
+    self.hands_on = False
+    self.hands_on_known = False
+    self._hod_ts = 0
+    self._hod_stale_updates = HOD_STALE_UPDATES
     # Torque-override hysteresis: latch set when driver torque exceeds OVERRIDE_STEER_TORQUE,
     # cleared only after it falls below OVERRIDE_RELEASE_TORQUE for OVERRIDE_RELEASE_FRAMES —
     # stops the ~10 Hz grab/release chatter when the driver holds right at the trip point.
@@ -306,6 +315,20 @@ class CarState(CarStateBase):
       self.driver_intervening = drvr_intv or torque_override
     else:
       self.driver_intervening = abs(ret.steeringTorque) > STEER_THRESHOLD
+
+    # Hands-on sensor: stale after HOD_STALE_UPDATES carstate updates (~0.5 s, 2.5 missed 5 Hz frames) without a
+    # new frame. The two fields always moved together in captures (1/0 = on, 2/1 = off); anything else is unknown.
+    hod_ts = cp_pt.ts_nanos["HOD_0x387"]["HOD_HandsOnSts"]
+    if hod_ts != self._hod_ts:
+      self._hod_ts = hod_ts
+      self._hod_stale_updates = 0
+    else:
+      self._hod_stale_updates = min(self._hod_stale_updates + 1, HOD_STALE_UPDATES)
+    hod = cp_pt.vl["HOD_0x387"]
+    hod_sts, hod_off = int(hod["HOD_HandsOnSts"]), int(hod["HOD_HandsOffFlag"])
+    self.hands_on_known = (hod_ts > 0 and self._hod_stale_updates < HOD_STALE_UPDATES and
+                           (hod_sts, hod_off) in ((1, 0), (2, 1)))
+    self.hands_on = self.hands_on_known and hod_sts == 1
 
     # EPS lateral control state (EPS_AdasLatCtrlSts on 0x1C2):
     #   0=Off, 1=Available_For_Control, 2=Active, 3=Failure
@@ -594,6 +617,9 @@ class CarState(CarStateBase):
       ("BCM_0x335", 20),    # blinkers
       ("ACU_0x159", 20),    # driver seatbelt
       ("MFS_0x514", 20),    # MFSS buttons (~20 Hz)
+      # Capacitive hands-on sensor (5 Hz). NaN = optional: a missing or late frame never makes canValid False;
+      # carstate does its own freshness check and reports hands_on_known instead.
+      ("HOD_0x387", float('nan')),
     ]
     # ADAS-authored messages live on the cam-side bus (bus 2). Panda forwards them
     # onto bus 0 for the cluster, but pandad tags each packet with the src bus it was

@@ -138,3 +138,7 @@ openpilot 1.0 handles gas/brake differently; the old experiments could cause or 
 - Hands on:  byte 2 = 0xF1 (bit 3 = 0), byte 1 bits 5..4 = 1.  Hands off: byte 2 = 0xF9 (bit 3 = 1), bits 5..4 = 2.
 - Found with a parked touch/release test (5 s on/off, no torque): 12 flips in step with the rhythm, none in a
   30 s hands-off baseline, steering angle/torque unchanged. Polarity confirmed by live reads both ways.
+- Used since 12/18 (DBC `HOD_0x387`, carstate `hands_on` / `hands_on_known`, optional message so a missing frame
+  never faults CAN): with hands on, follow-mode authority starts at 0.25 Nm instead of 0.6 Nm (soften on touch).
+  The hard-push release is now 3.0 Nm held for 0.15 s (was 2.5 Nm instant; bumps released steering), and torque
+  never releases while the sensor reports hands off. Drive check pending.

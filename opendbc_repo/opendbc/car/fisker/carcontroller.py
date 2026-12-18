@@ -87,11 +87,18 @@ FOLLOW_BLEND_S = 1.0   # s to blend from the wheel position back to the model af
 # Driver authority ramps over this torque band (0.3..1.2 Nm was too eager, 2026-11-12).
 FOLLOW_TQ_START = 0.6  # Nm: driver authority starts above resting hands
 FOLLOW_TQ_FULL = 2.0   # Nm: full driver authority (the target is the wheel + lead)
+# Hands on the rim (capacitive sensor HOD_0x387): authority starts at a lighter torque so steering inputs go through
+# without first leaning past resting-hand torque. Resting hands alone (~0 Nm) barely loosen the hold.
+FOLLOW_TQ_START_HANDS_ON = 0.25  # Nm
 # A hard push releases the request (normal power steering) before the EPS ends active control by
 # itself: in low-speed turns drivers pushed 3-6 Nm and the EPS went Active -> Available/Off with our
 # request still set (route 000000c9 segs 5-7), then took its own time to come back. Steering
 # resumes as soon as the driver eases below FOLLOW_RESUME_TQ, mid-turn, from the wheel position.
-FOLLOW_RELEASE_TQ = 2.5   # Nm
+# Bumps/potholes put short torque spikes through the column that crossed a flat 2.5 Nm trip and released steering
+# (2026-12-18): the push must now be firmer AND sustained, and is ignored while the hands-on sensor says nobody is
+# touching the wheel. Kept below the 3-6 Nm where the EPS drops active control by itself.
+FOLLOW_RELEASE_TQ = 3.0   # Nm
+FOLLOW_RELEASE_FRAMES = 15  # torque must stay above FOLLOW_RELEASE_TQ this long (0.15 s) to release
 FOLLOW_RESUME_TQ = 1.5    # Nm
 FOLLOW_RESUME_FRAMES = 20 # torque must stay below FOLLOW_RESUME_TQ this long (0.2 s)
 # While following, the target leads the wheel in the direction the driver pushes (deg per Nm of
@@ -276,6 +283,7 @@ class CarController(CarControllerBase):
     self._follow_driver = follow_driver_enabled(FOLLOW_DRIVER_OFF_FILE)
     self.follow_blend = 1.0       # 0 = target at the wheel (driver overriding) .. 1 = model target
     self.hard_override = False    # follow mode: driver pushing hard -> request released (see FOLLOW_RELEASE_TQ)
+    self._release_tq_frames = 0
     self._hard_override_prev = False
     self._resume_tq_frames = 0
     carlog.info(f"Fisker follow-the-driver override file switch {'on' if self._follow_driver else 'off'}")
@@ -435,10 +443,15 @@ class CarController(CarControllerBase):
     driver_tq = abs(CS.out.steeringTorque)
     if not self.follow_driver:
       self.hard_override = False
-    elif driver_tq > FOLLOW_RELEASE_TQ:
-      self.hard_override = True
-      self._resume_tq_frames = 0
-    elif self.hard_override:
+    elif not self.hard_override:
+      # A spike with the sensor confidently reporting hands off is a bump, not the driver; unknown -> torque only.
+      hands_off = CS.hands_on_known and not CS.hands_on
+      self._release_tq_frames = self._release_tq_frames + 1 if (driver_tq > FOLLOW_RELEASE_TQ and not hands_off) else 0
+      if self._release_tq_frames >= FOLLOW_RELEASE_FRAMES:
+        self.hard_override = True
+        self._resume_tq_frames = 0
+        self._release_tq_frames = 0
+    else:
       self._resume_tq_frames = self._resume_tq_frames + 1 if driver_tq < FOLLOW_RESUME_TQ else 0
       if self._resume_tq_frames >= FOLLOW_RESUME_FRAMES:
         self.hard_override = False
@@ -499,7 +512,8 @@ class CarController(CarControllerBase):
     # then let go all at once: a delay, then a jump and an overcorrection (on-vehicle 2026-11-12).
     # Authority decays back over FOLLOW_BLEND_S once the driver eases off.
     if self.follow_driver and lat_active:
-      authority = float(np.clip((driver_tq - FOLLOW_TQ_START) / (FOLLOW_TQ_FULL - FOLLOW_TQ_START), 0.0, 1.0))
+      tq_start = FOLLOW_TQ_START_HANDS_ON if CS.hands_on else FOLLOW_TQ_START
+      authority = float(np.clip((driver_tq - tq_start) / (FOLLOW_TQ_FULL - tq_start), 0.0, 1.0))
     else:
       authority = 0.0
     self.follow_blend = min(1.0 - authority, self.follow_blend + DT_CTRL / FOLLOW_BLEND_S)
