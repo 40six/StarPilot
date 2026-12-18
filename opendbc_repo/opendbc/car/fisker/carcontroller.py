@@ -284,6 +284,8 @@ class CarController(CarControllerBase):
     # AOL latch and the panda's lateral permission. CC.latActive still gates actual steering; this only
     # keeps the session (Req=0 feed) alive through overrides and stops so the handover doesn't flap.
     self.aol_lateral_session = False
+    self._req_gates = ""
+    self._req_diag_ns = 0
     self.fisker_flags = 0
 
   @property
@@ -445,6 +447,10 @@ class CarController(CarControllerBase):
     driver_released = self.hard_override if self.follow_driver else CS.driver_intervening
     lat_active = (CC.latActive and secoc_ok and not driver_released
                   and not standstill_pause and not self._angle_override_latch)
+    # Diagnostic (stage 5 bring-up): why Req stays 0 while the car asks to steer. Logged at most 1 Hz below.
+    self._req_gates = (f"CC.latActive={CC.latActive} secoc_ok={secoc_ok} driver_released={driver_released} "
+                       f"hard={self.hard_override} follow={self.follow_driver} standstill={standstill_pause} "
+                       f"angLatch={self._angle_override_latch} aol_session={self.aol_lateral_session} CC.enabled={CC.enabled}")
     # Coming out of a hard push: resume from the wheel (full driver authority, blending back over
     # FOLLOW_BLEND_S) instead of the Req=0 resume hold.
     hard_override_ended = self._hard_override_prev and not self.hard_override
@@ -704,6 +710,10 @@ class CarController(CarControllerBase):
       # EPS in Active state right up to the moment we actually stop transmitting.
       lat_engaged_wire = lat_engaged or (self.lat_fade_remaining > 0)
       lat_active_wire = lat_active and lat_engaged
+      if CC.latActive and lat_engaged and not lat_active_wire and now_nanos - self._req_diag_ns > 1_000_000_000:
+        self._req_diag_ns = now_nanos
+        carlog.warning(f"Fisker Req=0 while CC.latActive: {self._req_gates} resume={self.resume_hold_remaining} "
+                       f"engDelay={self.engage_delay_remaining} fade={self.lat_fade_remaining}")
       # 0x1D0: emit a WINDOW of candidates (0x5D0 on bus 1) instead of one direct 0x1D0.
       # Each candidate is a complete 0x1D0 frame stamped for a counter around OEM's CURRENT
       # value — so we continuously mirror OEM (the phase-aliasing that broke continuous-
