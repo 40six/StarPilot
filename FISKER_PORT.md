@@ -126,7 +126,8 @@ openpilot 1.0 handles gas/brake differently; the old experiments could cause or 
 - Drive checks still open: engaged lateral (AOL engage -> brake -> lateral holds; RiBtnSouth on/off with ACC main
   on; ACC main off ends it), low-speed smoothing, ICC spoof / ACC blip grace / P-R-N filter behaviour under 7.1.2,
   and the four Fisker rows under Vehicle Settings while parked.
-- OPEN (first drive 12/18, route 00000001--89d977d491 seg 4): LKAS-button AOL engaged (panda granted lateral, 0x1D0
-  substitution worked, key verified) but every 0x1C0 carried ADAS_LatCtrl_Req=0 (byte3 0x11), so the EPS ignored the
-  angle. A replay of the same logs through the controller gives Req=1, so the live difference is unknown; commit
-  08ed34c logs the gate values ("Fisker Req=0 while CC.latActive") at 1 Hz. Next drive: grep swaglog for it.
+- FIXED (12/18): the AOL lateral session in card.py used `native`, which card only decodes on frames where a new
+  aolSafetyWire arrived (10 Hz, card runs 100 Hz). The session was true 1 frame in 10; each blink re-armed the
+  24-tick engage delay, the fade kept Sts=1, and ADAS_LatCtrl_Req never left 0. The Fisker block now reads the
+  latest still-valid wire (current_native, 200 ms lease). Found with the 1 Hz "Fisker lat diag" carlog line
+  (aol_session=False, engDelay=24); remove that line once lateral is confirmed on the car.

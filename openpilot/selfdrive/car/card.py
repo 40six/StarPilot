@@ -874,8 +874,13 @@ class Car(VehicleKeepalive):
         from opendbc.car.fisker.stock_aol import FORWARD_GEARS as FISKER_FORWARD_GEARS
         # The Fisker controller holds its lateral session (Req=0 through overrides and stops, so the
         # handover ramps instead of flapping) for as long as the latch is set and the panda allows it.
+        # `native` above is only decoded on frames where a new aolSafetyWire arrived (10 Hz vs card's 100 Hz),
+        # so read the latest still-valid wire here (current_native enforces its 200 ms lease). Using the
+        # edge-only value made the session true 1 frame in 10: each blink re-armed the engage delay and
+        # ADAS_LatCtrl_Req never left 0 (first drives on 7.1.2, 2026-12-18).
+        fisker_native = native if native is not None else current_native(self.sm, self.CP, now_ns=now_ns)
         self.CI.CC.aol_lateral_session = bool(
-          self.aol_qualified and native is not None and native.lateralAllowed and
+          self.aol_qualified and fisker_native is not None and fisker_native.lateralAllowed and
           self.aol_card_intent.allowed_latch and not self.aol_card_intent.pause_lateral and
           not fault_active and CS.canValid and not CS.canTimeout and
           CS.gearShifter in FISKER_FORWARD_GEARS and not CS.steerFaultPermanent)
