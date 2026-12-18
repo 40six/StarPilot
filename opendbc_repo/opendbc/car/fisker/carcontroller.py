@@ -279,9 +279,9 @@ class CarController(CarControllerBase):
     self._resume_tq_frames = 0
     carlog.info(f"Fisker follow-the-driver override {'on' if self.follow_driver else 'off'}")
 
-    # Always On Lateral session. StarPilot 7 runs AOL through its own framework (panda-acknowledged
-    # lateral permission, surfaced to car code as CC.latActive); the Fisker AOL adapter is FISKER_PORT.md
-    # stage 3 and will drive this. Until then the lateral session is openpilot engagement only.
+    # Always On Lateral session, set every cycle by card.py (selfdrive/car/card.py, Fisker block) from the
+    # AOL latch and the panda's lateral permission. CC.latActive still gates actual steering; this only
+    # keeps the session (Req=0 feed) alive through overrides and stops so the handover doesn't flap.
     self.aol_lateral_session = False
 
   def _fisker_flags(self) -> int:
@@ -404,7 +404,7 @@ class CarController(CarControllerBase):
     # nudges feed ALC while hard overpower releases the EPS.
     # The lateral session is "openpilot is engaged" (selfdriveState.enabled -> CC.enabled:
     # enabled/softDisabling/overriding) OR an Always On Lateral session (aol_lateral_session, set
-    # by the Fisker AOL adapter once ported). Only then do we have any business TXing on
+    # by card.py from the AOL latch). Only then do we have any business TXing on
     # 0x1D0/0x1C0; otherwise OEM lateral passes through untouched.
     lat_session = bool(CC.enabled) or bool(self.aol_lateral_session)
     engaged = (CS.out.cruiseState.enabled or lat_session) and secoc_ok

@@ -2,6 +2,7 @@
 #define SAFETY_MODES_FISKER_H
 
 #include "opendbc/safety/declarations.h"
+#include "opendbc/safety/modes/fisker_aol.h"
 
 // Fisker Ocean — angle steering with AUTOSAR "Short SecOC" on the steering command, stock ACC.
 // Panda enforces signal bounds and rate limits; it does NOT validate the SecOC MAC (the car's
@@ -131,6 +132,7 @@ static uint32_t fisker_acc_avail_ts = 0U;
 static bool fisker_acc_avail_seen = false;
 
 static void fisker_update_cruise(void) {
+  const bool was_allowed = controls_allowed;
   pcm_cruise_check(fisker_cc_engaged(fisker_adas_cc_state, true) || fisker_cc_engaged(fisker_vcu_cc_state, false));
 
   bool available = fisker_cc_available(fisker_adas_cc_state) || fisker_cc_available(fisker_vcu_cc_state);
@@ -147,6 +149,7 @@ static void fisker_update_cruise(void) {
   bool fail_grace = adas_failing && fisker_acc_avail_seen &&
                     (safety_get_ts_elapsed(now, fisker_acc_avail_ts) < FISKER_ACC_FAIL_GRACE_US);
   acc_main_on = available || fail_grace;
+  fisker_aol_cruise(was_allowed);
 }
 
 static void fisker_rx_hook(const CANPacket_t *msg) {
@@ -377,6 +380,20 @@ static safety_config fisker_init(uint16_t param) {
   }
   fisker_sub_ready = false;
 
+  // Always On Lateral (lateral axis only). The param is already validated as 0 or SECOC.
+  fisker_aol_reset();
+  fisker_aol_enabled = (unsigned int)alternative_experience == 32U;
+  if (fisker_aol_enabled) {
+    static const AolSafetyPolicy policy = {
+      .reset = fisker_aol_reset,
+      .host_request = fisker_aol_request,
+      .request_mask = fisker_aol_request_mask,
+      .permission_mask = fisker_aol_permission,
+      .rx_invalid = fisker_aol_clear,
+    };
+    aol_policy = &policy;
+  }
+
   return BUILD_SAFETY_CFG(fisker_rx_checks, FISKER_TX_MSGS);
 }
 
@@ -384,6 +401,7 @@ const safety_hooks fisker_hooks = {
   .init = fisker_init,
   .rx = fisker_rx_hook,
   .tx = fisker_tx_hook,
+  .optional_rx = fisker_aol_optional_rx,
   .fwd = fisker_fwd_hook,
   .fwd_packet = fisker_fwd_packet,
   .fwd_output = fisker_fwd_output,

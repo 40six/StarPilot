@@ -857,6 +857,14 @@ class Car(VehicleKeepalive):
           not self.aol_card_intent.pause_lateral and CS.canValid and not CS.canTimeout and
           CS.gearShifter == structs.CarState.GearShifter.drive and not CS.doorOpen and
           not CS.steerFaultPermanent and not CS.steeringDisengage)
+      if self.CP.brand == 'fisker' and self.CI.CC is not None:
+        # The Fisker controller holds its lateral session (Req=0 through overrides and stops, so the
+        # handover ramps instead of flapping) for as long as the latch is set and the panda allows it.
+        self.CI.CC.aol_lateral_session = bool(
+          self.aol_qualified and native is not None and native.lateralAllowed and
+          self.aol_card_intent.allowed_latch and not self.aol_card_intent.pause_lateral and
+          not fault_active and CS.canValid and not CS.canTimeout and
+          CS.gearShifter == structs.CarState.GearShifter.drive and not CS.steerFaultPermanent)
     if self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_KONA_2ND_GEN:
       self.CI.CS.kona_lateral_armed = bool(self.aol_qualified and self.aol_card_intent is not None and
                                            not fault_active and self.aol_card_intent.output(CS)[0])

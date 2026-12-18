@@ -70,11 +70,29 @@ openpilot 1.0 handles gas/brake differently; the old experiments could cause or 
   apart from their cross-mode test, which can't import modules needing `openpilot`/`pytest` in the scratch env.
   MISRA (cppcheck) and the firmware build haven't run yet: stage 5.
 
+### Stage 3 — Always On Lateral: done
+- Lateral axis only, stock ACC (no openpilot long), explicit latch like Rivian. Two physical events arm it, seen
+  identically by the panda and the host: a normal ACC engagement, and an MFS_RiBtnSouth press (`ButtonType.lkas`,
+  any non-zero value; a second press withdraws). North/East (`mainCruise`) also engage the car's ACC, so they don't
+  toggle the latch. Braking/cancelling ACC back to Standby keeps lateral; ACC main off (past the 500 ms
+  failure-blip grace) ends it.
+- Panda: `opendbc/safety/modes/fisker_aol.h`, installed when `alternativeExperience == 32`. The token is granted by
+  the controls_allowed rising edge or the button edge (via `optional_rx`; 0x514 isn't an rx check) and only becomes
+  permission once a strictly later host request joins it within 300 ms. Stale host requests, heartbeat loss,
+  relay malfunction or unhealthy rx checks clear it. Longitudinal is never granted.
+- Host: `opendbc/car/fisker/stock_aol.py` (admission: Ocean, SECOC param 2, stock ACC, single panda;
+  out-of-Drive / EPS soft mute is a temporary restriction that keeps the latch), `starpilot/car/fisker/aol.py`
+  (policy, native profile, `FiskerStockCardIntent`), registered in `aol/vehicle.py` `_PORTS`;
+  `starpilot/car/fisker/aol_policy.h` (`FISKER_AOL_PROFILE{41, param == 2}`) added to pandad's profile list.
+- `CarController.aol_lateral_session` is now set by card.py every cycle: latch set, not paused, panda allows
+  lateral, Drive, no fault. `CC.latActive` still gates the actual steering.
+- Tests on the comma: `test_fisker.py` 59 pass (13 new AOL cases); host `test_aol_policy.py` 13 pass;
+  cross-mode TX check both ways clean (128 classes, 68 modules skipped for imports); car steering_handover 69,
+  carstate 33, relay_audit 9 still pass. Not run: `pandad` C++ build and `test_aol_protocol.cc` (stage 5), the
+  card/controlsd process-level AOL lifecycle (needs a full build).
+
 ### Hand-offs
-- Stage 3: `CarController.aol_lateral_session` is the Always On Lateral hook (6.x: `always_on_lateral_enabled`, set by card.py);
-  nothing drives it yet, so lateral currently requires openpilot engagement.
 - Stage 4: `CarController._fisker_flags()` returns 0 (baseline: LKA type, ACC auto speed on, terrain off) until the
   settings are rewired; the 0.4 s low-speed lateral smoothing needs to be re-applied in modeld/controlsd.
-- Stage 3 (panda side): the steering checks already go through `lateral_controls_allowed()`, which the AOL policy
-  overrides. The LKAS long press (MFS_0x514 RiBtnSouth == 2) can use the new `optional_rx` hook rather than an
-  rx_checks entry.
+- Stage 5: first drive should confirm the AOL behaviour above on the car: engage -> brake -> lateral holds;
+  RiBtnSouth on/off with ACC main on; ACC main off ends it.

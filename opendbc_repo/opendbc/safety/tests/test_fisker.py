@@ -406,5 +406,149 @@ class TestFiskerIgnition(unittest.TestCase):
     self.assertFalse(self.safety.get_ignition_can())
 
 
+class TestFiskerAol(unittest.TestCase):
+  """Always On Lateral (alternativeExperience 32): a physical grant, joined by a later host request."""
+  RX = ((0x115, 0), (0x318, 0), (0x1C2, 0), (0x1C4, 0), (0x358, 0))
+  REQ = bytes([0, 0, 0, 1 << 6, 0, 0, 0, 0])   # 0x1C0 ADAS_LatCtrl_Req = Angle_request_active
+
+  def setUp(self, experience=32):
+    self.safety = libsafety_py.libsafety
+    self.safety.init_tests()
+    self.safety.set_alternative_experience(experience)
+    self.assertEqual(self.safety.set_safety_hooks(FISKER, SECOC), 0)
+    self.safety.set_aol_test_heartbeat(True)
+    self.t = 0
+    self.acc = 2       # ADAS Standby: ACC main on, not engaged
+    self.button = 0
+
+  def tick(self, n=1, *, acc=None, button=None, skip_acc=False):
+    if acc is not None:
+      self.acc = acc
+    if button is not None:
+      self.button = button
+    for _ in range(n):
+      self.t += 10_000
+      self.safety.set_timer(self.t)
+      for addr, bus in self.RX:
+        self.safety.safety_rx_hook(common.make_msg(bus, addr, 8))
+      if not skip_acc:
+        self.safety.safety_rx_hook(_state_msg(0x313, 2, self.acc))
+      mfs = bytearray(8)
+      mfs[4] = self.button & 3     # MFS_RiBtnSouth
+      self.safety.safety_rx_hook(common.make_msg(0, 0x514, dat=bytes(mfs)))
+      self.safety.safety_tick()
+
+  def request(self, mask=1):
+    self.safety.aol_set_host_request(mask)
+    return self.safety.aol_get_permission_mask()
+
+  def lat_tx(self):
+    return self.safety.safety_tx_hook(common.make_msg(0, 0x1C0, dat=self.REQ))
+
+  def engage(self):
+    self.tick(20)
+    self.assertEqual(self.request(), 0)
+    self.tick(acc=3)
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.tick()
+    self.assertEqual(self.request(), 1)
+
+  def test_policy_only_with_aol_experience(self):
+    self.setUp(experience=0)
+    self.tick(20, acc=3)
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.assertTrue(self.lat_tx())       # ordinary: lateral follows controls_allowed
+    self.tick(acc=2)
+    self.assertFalse(self.lat_tx())
+
+  def test_no_lateral_without_a_grant(self):
+    self.tick(20)
+    for _ in range(5):
+      self.tick()
+      self.assertEqual(self.request(), 0)
+      self.assertFalse(self.lat_tx())
+
+  def test_engagement_grants_and_survives_acc_cancel(self):
+    self.engage()
+    self.assertTrue(self.lat_tx())
+    self.tick(acc=2)                     # brake / cancel: ACC back to Standby
+    self.assertFalse(self.safety.get_controls_allowed())
+    self.assertEqual(self.request(), 1)
+    self.assertTrue(self.lat_tx())
+
+  def test_acc_main_off_clears(self):
+    self.engage()
+    self.tick(acc=0)
+    self.assertEqual(self.request(), 0)
+    self.assertFalse(self.lat_tx())
+    self.tick(5, acc=2)                  # main back on: no new grant without a physical event
+    self.assertEqual(self.request(), 0)
+
+  def test_failure_blip_keeps_the_token(self):
+    self.engage()
+    self.tick(acc=9)                     # ADAS deactivation blip, inside the grace window
+    self.assertEqual(self.request(), 1)
+    self.tick(60, acc=9)                 # a real failure outlasts the grace
+    self.assertEqual(self.request(), 0)
+
+  def test_never_grants_longitudinal(self):
+    self.engage()
+    self.assertEqual(self.request(3), 1)
+
+  def test_lkas_button_toggles(self):
+    self.tick(20)
+    self.tick(button=2)
+    self.tick()
+    self.assertEqual(self.request(), 1)
+    self.assertTrue(self.lat_tx())
+    self.tick(3)                         # held: no repeat
+    self.assertEqual(self.request(), 1)
+    self.tick(button=0)
+    self.assertEqual(self.request(), 1)
+    self.tick(button=1)                  # next press withdraws
+    self.assertEqual(self.request(), 0)
+    self.assertFalse(self.lat_tx())
+
+  def test_lkas_button_needs_acc_main(self):
+    self.tick(20, acc=0)
+    self.tick(button=2)
+    self.tick()
+    self.assertEqual(self.request(), 0)
+
+  def test_grant_needs_a_strictly_later_request(self):
+    self.tick(20)
+    self.tick(button=2)
+    self.assertEqual(self.request(), 0)  # same timestamp as the grant
+    self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+
+  def test_pending_grant_expires(self):
+    self.tick(20)
+    self.tick(button=2)
+    self.tick(31)                        # > AOL_HOST_REQUEST_TIMEOUT_US with no host request
+    self.assertEqual(self.request(), 0)
+
+  def test_host_request_timeout_clears(self):
+    self.engage()
+    self.tick(31)
+    self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+    self.assertEqual(self.request(), 0)
+
+  def test_heartbeat_loss_clears(self):
+    self.engage()
+    self.safety.set_aol_test_heartbeat(False)
+    self.assertEqual(self.request(), 0)
+    self.safety.set_aol_test_heartbeat(True)
+    self.tick()
+    self.assertEqual(self.request(), 0)
+
+  def test_rx_loss_clears(self):
+    self.engage()
+    self.tick(30, skip_acc=True)         # 0x313 stops: rx checks go stale
+    self.safety.aol_set_host_request(1)
+    self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+    self.tick(5)
+    self.assertEqual(self.request(), 0)
+
+
 if __name__ == "__main__":
   unittest.main()
