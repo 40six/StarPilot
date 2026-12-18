@@ -710,9 +710,10 @@ class CarController(CarControllerBase):
       # EPS in Active state right up to the moment we actually stop transmitting.
       lat_engaged_wire = lat_engaged or (self.lat_fade_remaining > 0)
       lat_active_wire = lat_active and lat_engaged
-      if CC.latActive and lat_engaged and not lat_active_wire and now_nanos - self._req_diag_ns > 1_000_000_000:
+      if (CC.latActive or self.aol_lateral_session) and now_nanos - self._req_diag_ns > 1_000_000_000:
         self._req_diag_ns = now_nanos
-        carlog.warning(f"Fisker Req=0 while CC.latActive: {self._req_gates} resume={self.resume_hold_remaining} "
+        carlog.warning(f"Fisker lat diag: Req={lat_active_wire} lat_active={lat_active} lat_engaged={lat_engaged} "
+                       f"{self._req_gates} resume={self.resume_hold_remaining} "
                        f"engDelay={self.engage_delay_remaining} fade={self.lat_fade_remaining}")
       # 0x1D0: emit a WINDOW of candidates (0x5D0 on bus 1) instead of one direct 0x1D0.
       # Each candidate is a complete 0x1D0 frame stamped for a counter around OEM's CURRENT
