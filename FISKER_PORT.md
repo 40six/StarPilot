@@ -132,3 +132,9 @@ openpilot 1.0 handles gas/brake differently; the old experiments could cause or 
   latest still-valid wire (current_native, 200 ms lease). Found with the 1 Hz "Fisker lat diag" carlog line
   (aol_session=False, engDelay=24). Confirmed on the road 12/18: session steady, Req=1, the car steers the lane.
   Diagnostic removed again.
+
+### Capacitive hands-on-wheel signal (found 12/18, not in the DBC)
+- CAN 0x387, bus 0 (vehicle side), 5 Hz, 8 bytes. Byte 0 varies (likely checksum), byte 1 low nibble counts.
+- Hands on:  byte 2 = 0xF1 (bit 3 = 0), byte 1 bits 5..4 = 1.  Hands off: byte 2 = 0xF9 (bit 3 = 1), bits 5..4 = 2.
+- Found with a parked touch/release test (5 s on/off, no torque): 12 flips in step with the rhythm, none in a
+  30 s hands-off baseline, steering angle/torque unchanged. Polarity confirmed by live reads both ways.
