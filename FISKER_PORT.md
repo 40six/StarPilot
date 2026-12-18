@@ -29,7 +29,7 @@ openpilot 1.0 handles gas/brake differently; the old experiments could cause or 
 - Car interfaces no longer receive `FPCP` / `starpilot_toggles`; StarPilot-specific behavior moves out of opendbc.
 - Always On Lateral is a framework: adapter `openpilot/starpilot/car/fisker/aol.py`, `aol_policy.h`,
   and a `fisker_aol.h` safety mode (template: Rivian).
-- `prebuilt` marker must be removed on this branch so the device compiles the port.
+- `prebuilt` marker removed on this branch (stage 4) so the device compiles the port.
 
 ## Stages
 1. Car port in opendbc (interface API adaptation, tests).
@@ -91,8 +91,29 @@ openpilot 1.0 handles gas/brake differently; the old experiments could cause or 
   carstate 33, relay_audit 9 still pass. Not run: `pandad` C++ build and `test_aol_protocol.cc` (stage 5), the
   card/controlsd process-level AOL lifecycle (needs a full build).
 
+### Stage 4 — core tweaks: done
+- Low-speed lateral smoothing: `starpilot/car/fisker/model_smoothing.py` (0.4 s at a stop, linear to 0 by 8 m/s, as
+  6.x) added to modeld's model-output filter and lat delay, and to controlsd's lat delay (next to Kona/Bolt).
+- Vehicle settings (parked, apply at the next startup), `starpilot/car/fisker/preferences.py`:
+  ACC Auto Speed (on), ACC Terrain Mode (off), Lane Centering Steering Type (off = LKA), Follow the Driver (on).
+  Params `FiskerACCAutoSpeed` / `FiskerACCTerrain` / `FiskerLateralLCA` / `FiskerFollowDriver`; read by
+  `VehicleStartupPreferences` and handed to `CarController.fisker_flags` (FiskerFlagsSP, new bit 8 FOLLOW_DRIVER_OFF).
+  Safe Mode, missing or invalid values give the baseline. The `/data/fisker_follow_driver_off` file still works.
+  Registered in params_keys.h, feature defaults, vehicle rows/apply, confirmation text, restart needs, startup keys,
+  state migration, setting descriptions (+ description inventory).
+- "Use CAN Ignition Only" (IgnoreIgnitionLine) offered for the Fisker (panda_wake `supported_keys`).
+- Turn hold and follow mode were already in the stage 1 car port (the 6.x commits only touched car/fisker).
+- Also carried from 6.x: E/S drive modes as `DRIVABLE_GEARS` (and as forward gears for AOL), radard low-speed
+  override off for the Fisker MRR (no elevation), `SKIP_FW_QUERY=1` in launch_env.sh, and the one-time SecOC key
+  read from the ADAS radar over UDS in card.py when no key is saved.
+- `prebuilt` marker removed: the device runs `build.py` at launch (needed anyway for the new params keys).
+- Tests on the comma: new `test_preferences.py` 17 pass, `test_aol_policy.py` 13, steering_handover 69, carstate 33,
+  icc_spoof 180; setting_descriptions inventory test passes. Not run (need the compiled params library or pytest
+  fixtures the scratch runner lacks): radard/vehicle_preferences/panda_wake/restart_needs/state_migration suites,
+  the settings-row UI path, modeld/controlsd processes. All of that is stage 5's device build.
+
 ### Hand-offs
-- Stage 4: `CarController._fisker_flags()` returns 0 (baseline: LKA type, ACC auto speed on, terrain off) until the
-  settings are rewired; the 0.4 s low-speed lateral smoothing needs to be re-applied in modeld/controlsd.
-- Stage 5: first drive should confirm the AOL behaviour above on the car: engage -> brake -> lateral holds;
-  RiBtnSouth on/off with ACC main on; ACC main off ends it.
+- Stage 5: build on the device (`build.py` now runs at launch; expect a long first boot), panda firmware with the
+  Fisker safety mode, then rerun the params-dependent suites above. First drive: confirm the AOL behaviour
+  (engage -> brake -> lateral holds; RiBtnSouth on/off with ACC main on; ACC main off ends it), the low-speed
+  smoothing, and that the four Fisker settings appear under Vehicle Settings while parked.

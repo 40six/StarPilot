@@ -293,8 +293,12 @@ def model_path(model) -> tuple[np.ndarray, np.ndarray] | None:
 class RadarD:
   def __init__(self, delay: float = 0.0, *, adjacent_enabled: bool = False, radar_available: bool = False,
                clock_pair_fn=None, honda_bosch_a_radar: bool = False, use_voacc: bool = False,
-               path_aware_low_speed: bool = False, ford_raw_radar: bool = False, tesla_preap_radar: bool = False):
+               path_aware_low_speed: bool = False, ford_raw_radar: bool = False, tesla_preap_radar: bool = False,
+               radar_low_speed_override: bool = True):
     self.use_voacc = use_voacc
+    # The Fisker MRR has no elevation: overhead signs/gantries and curbs read as in-lane stopped cars, so its
+    # low-speed leads need the model's confirmation.
+    self.radar_low_speed_override = radar_low_speed_override
     self.path_aware_low_speed = path_aware_low_speed
     self.tracks: dict[int, Track] = {}
     self.ford_raw_radar = ford_raw_radar
@@ -470,7 +474,7 @@ class RadarD:
         self.radar_state.leadOne, self.radar_state.leadTwo = self.tesla_preap.leads(sm, self, model_v_ego, get_RadarState_from_vision)
       else:
         lead_one = get_lead(self.v_ego, self.ready, self.tracks, leads_v3[0], model_v_ego, self.lead_prob_filters[0].x,
-                            low_speed_override=True,
+                            low_speed_override=self.radar_low_speed_override,
                             path=model_path(sm['modelV2']) if self.path_aware_low_speed else None)
         lead_two = get_lead(self.v_ego, self.ready, self.tracks, leads_v3[1], model_v_ego,
                             self.lead_prob_filters[1].x, low_speed_override=False)
@@ -543,7 +547,7 @@ def main() -> None:
   RD = RadarD(CP.radarDelay, adjacent_enabled=adjacent_enabled, radar_available=not CP.radarUnavailable,
               honda_bosch_a_radar=honda_bosch_a, use_voacc=voacc_selected(params, CP),
               path_aware_low_speed=corolla_eligible(CP), ford_raw_radar=CP.brand == "ford" and raw_radar_enabled(CP),
-              tesla_preap_radar=is_preap_radar(CP))
+              tesla_preap_radar=is_preap_radar(CP), radar_low_speed_override=CP.brand != "fisker")
   set_core_affinity([3, 5])
 
   while 1:

@@ -9,7 +9,7 @@ from openpilot.starpilot.vehicle_selection import read_selection
 LABELS = {
   'RemoteStartBootsComma': ('Remote Start Boots Comma', 'Wake comma during GM remote start.'),
   'HKGRemoteStartBootsComma': ('Remote Climate Boots Comma', 'Wake comma during Hyundai, Kia or Genesis remote climate.'),
-  'IgnoreIgnitionLine': ('Use CAN Ignition Only', 'Use GM CAN ignition instead of the harness ignition signal.'),
+  'IgnoreIgnitionLine': ('Use CAN Ignition Only', 'Use CAN ignition instead of the harness ignition signal.'),
   'TeslaWakeOnCAN': ('Wake Comma with Tesla', 'Wake comma when your Tesla wakes up, before you press the brake.'),
 }
 

@@ -80,7 +80,8 @@ TURN_COMP_MAX_ERROR = 3.0       # deg: ignore transients (turn-in, overrides)
 # 0.4-2.6 Nm (route 000000bd seg 20: paused 11.6 s, torque > 0.5 Nm 81% of it, EPS intervention bit
 # never set). With the EPS still holding the wheel where the driver put it, the driver needs little
 # torque, the override latch releases, and the target blends back to the model over FOLLOW_BLEND_S.
-# Creating this file turns it off (read at startup).
+# Turned off by the "Follow the Driver" vehicle setting (FiskerFlagsSP.FOLLOW_DRIVER_OFF) or by creating this
+# file (read at startup).
 FOLLOW_DRIVER_OFF_FILE: str | None = "/data/fisker_follow_driver_off"
 FOLLOW_BLEND_S = 1.0   # s to blend from the wheel position back to the model after an override
 # Driver authority ramps over this torque band (0.3..1.2 Nm was too eager, 2026-11-12).
@@ -272,23 +273,31 @@ class CarController(CarControllerBase):
     self.ENGAGE_DELAY_TICKS = 25
     self.RESUME_HOLD_TICKS = 25   # same 250 ms ease-in on a resume, but without stopping the stream
 
-    self.follow_driver = follow_driver_enabled(FOLLOW_DRIVER_OFF_FILE)
+    self._follow_driver = follow_driver_enabled(FOLLOW_DRIVER_OFF_FILE)
     self.follow_blend = 1.0       # 0 = target at the wheel (driver overriding) .. 1 = model target
     self.hard_override = False    # follow mode: driver pushing hard -> request released (see FOLLOW_RELEASE_TQ)
     self._hard_override_prev = False
     self._resume_tq_frames = 0
-    carlog.info(f"Fisker follow-the-driver override {'on' if self.follow_driver else 'off'}")
+    carlog.info(f"Fisker follow-the-driver override file switch {'on' if self._follow_driver else 'off'}")
 
     # Always On Lateral session, set every cycle by card.py (selfdrive/car/card.py, Fisker block) from the
     # AOL latch and the panda's lateral permission. CC.latActive still gates actual steering; this only
     # keeps the session (Req=0 feed) alive through overrides and stops so the handover doesn't flap.
     self.aol_lateral_session = False
+    self.fisker_flags = 0
+
+  @property
+  def follow_driver(self) -> bool:
+    return self._follow_driver and not (self._fisker_flags() & FiskerFlagsSP.FOLLOW_DRIVER_OFF.value)
+
+  @follow_driver.setter
+  def follow_driver(self, value: bool) -> None:
+    self._follow_driver = bool(value)
 
   def _fisker_flags(self) -> int:
-    # The StarPilot 6.x port read these from StarPilotCarParams.flags (FPCP), which StarPilot 7
-    # no longer passes into car code. Baseline until the Fisker settings are rewired
-    # (FISKER_PORT.md stage 4): LKA steering type, ACC auto speed on, terrain off.
-    return 0
+    # FiskerFlagsSP from the parked vehicle settings (openpilot/starpilot/car/fisker/preferences.py), set once at
+    # startup by VehicleStartupPreferences.configure_controller. 0 = baseline: LKA type, ACC auto speed on, terrain off.
+    return int(self.fisker_flags)
 
   def _maybe_verify_key(self, CS) -> None:
     """Verify the stored SecOC key against the GW sync MAC once at startup."""

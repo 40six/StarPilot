@@ -67,6 +67,7 @@ class VehicleStartupPreferences:
   toyota_unlock_doors: bool = False
   gm_cancel_remap: bool = False
   vw_stock_long: bool = field(default=False, kw_only=True)
+  fisker_flags: int = field(default=0, kw_only=True)
 
   @classmethod
   def read(cls, params, *, enabled: bool):
@@ -75,6 +76,7 @@ class VehicleStartupPreferences:
     from openpilot.starpilot.car.tesla.radar_settings import read_radar_settings
     from openpilot.starpilot.car.tesla.pedal_preferences import read_pedal_settings
     from openpilot.starpilot.car.ford.bluepilot import startup_params as ford_bluepilot
+    from openpilot.starpilot.car.fisker.preferences import flags as fisker_flags
     from openpilot.starpilot.lateral.controller_selection import DOCUMENT_KEY, MAX_DOCUMENT_BYTES
     controller_selection, readable_selection = read_saved(params, DOCUMENT_KEY, MAX_DOCUMENT_BYTES)
     controller_enabled = enabled and readable_selection
@@ -170,7 +172,8 @@ class VehicleStartupPreferences:
                tesla_preap_stock=preap_stock,
                tesla_preap_no_pedal=bool(enabled and readable and safe in (None, b"0") and
                                         read_saved(params, "NAPNoPedalACCEnabled", 8) == (b"1", True)),
-               tesla_preap_radar=radar, tesla_preap_pedal=pedal)
+               tesla_preap_radar=radar, tesla_preap_pedal=pedal,
+               fisker_flags=fisker_flags(params, enabled=bool(enabled and readable and safe in (None, b"0"))))
 
   def _prepare_honda_radar(self, cp) -> None:
     if cp.brand != "honda":
@@ -337,6 +340,8 @@ class VehicleStartupPreferences:
     from opendbc.car.gm.values import (CAR, is_bolt_euv_longitudinal, is_volt_longitudinal, is_gm_auto_hold,
                                      is_volt_one_pedal, camera_acc_pedal_profile, volt_cc_pedal_profile)
     cp = ci.CP
+    if ci.CC is not None and cp.brand == "fisker":
+      ci.CC.fisker_flags = self.fisker_flags
     if ci.CC is not None and cp.brand == "toyota" and not cp.passive and not cp.dashcamOnly and not cp.notCar:
       from opendbc.car.toyota.sng import eligible
       ci.CC.sng_hack = self.toyota_sng and eligible(cp)

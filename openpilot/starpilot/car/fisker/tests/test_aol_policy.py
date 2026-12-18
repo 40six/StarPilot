@@ -61,8 +61,8 @@ def test_native_profile():
 
 def test_temporary_restriction():
   cp = params(32)
-  drive = structs.CarState(canValid=True, gearShifter=GearShifter.drive)
-  assert not temporary_restriction(cp, drive)
+  for gear in (GearShifter.drive, GearShifter.eco, GearShifter.sport):
+    assert not temporary_restriction(cp, structs.CarState(canValid=True, gearShifter=gear))
   for gear in (GearShifter.park, GearShifter.reverse, GearShifter.neutral):
     assert temporary_restriction(cp, structs.CarState(canValid=True, gearShifter=gear))
   assert temporary_restriction(cp, structs.CarState(canValid=True, gearShifter=GearShifter.drive, steerFaultTemporary=True))

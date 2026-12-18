@@ -10,6 +10,8 @@ class CarInterface(CarInterfaceBase):
   CarState = CarState
   CarController = CarController
   RadarInterface = RadarInterface
+  # VCU_GearSig 6/7: the Ocean's E and S drive modes
+  DRIVABLE_GEARS = (structs.CarState.GearShifter.eco, structs.CarState.GearShifter.sport)
 
   @staticmethod
   def _get_params(ret: structs.CarParams, candidate, fingerprint, car_fw,

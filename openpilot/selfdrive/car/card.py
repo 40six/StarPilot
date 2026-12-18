@@ -399,6 +399,19 @@ class Car(VehicleKeepalive):
         else:
           cloudlog.warning("Saved SecOC key is invalid")
 
+      # Fisker Ocean: with no stored key, read it once from the ADAS radar over UDS (DID 0xEFF5) while the
+      # panda is still in the diagnostic safety mode (CarParams isn't published yet). The car controller
+      # still verifies it against the GW sync MAC before it steers.
+      if not self.CP.secOcKeyAvailable and self.CP.brand == "fisker" and controller_available and not REPLAY:
+        from opendbc.car.fisker.secoc_key import recover_secoc_key
+        recovered_key = recover_secoc_key(*self.can_callbacks)
+        if recovered_key is not None and len(recovered_key) == 16:
+          self.CP.secOcKeyAvailable = True
+          self.CI.CS.secoc_key = recovered_key
+          self.CI.CC.secoc_key = recovered_key
+          self.params.put("SecOCKey", recovered_key.hex())
+          cloudlog.warning("Fisker SecOC key recovered from ADAS radar")
+
     from openpilot.starpilot.car.hyundai.button_migration import migrate_lkas_default
     migrate_lkas_default(self.CP, self.params)
     self.is_metric = self.params.get_bool("IsMetric")
@@ -858,13 +871,14 @@ class Car(VehicleKeepalive):
           CS.gearShifter == structs.CarState.GearShifter.drive and not CS.doorOpen and
           not CS.steerFaultPermanent and not CS.steeringDisengage)
       if self.CP.brand == 'fisker' and self.CI.CC is not None:
+        from opendbc.car.fisker.stock_aol import FORWARD_GEARS as FISKER_FORWARD_GEARS
         # The Fisker controller holds its lateral session (Req=0 through overrides and stops, so the
         # handover ramps instead of flapping) for as long as the latch is set and the panda allows it.
         self.CI.CC.aol_lateral_session = bool(
           self.aol_qualified and native is not None and native.lateralAllowed and
           self.aol_card_intent.allowed_latch and not self.aol_card_intent.pause_lateral and
           not fault_active and CS.canValid and not CS.canTimeout and
-          CS.gearShifter == structs.CarState.GearShifter.drive and not CS.steerFaultPermanent)
+          CS.gearShifter in FISKER_FORWARD_GEARS and not CS.steerFaultPermanent)
     if self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_KONA_2ND_GEN:
       self.CI.CS.kona_lateral_armed = bool(self.aol_qualified and self.aol_card_intent is not None and
                                            not fault_active and self.aol_card_intent.output(CS)[0])

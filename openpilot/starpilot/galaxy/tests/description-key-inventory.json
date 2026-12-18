@@ -452,5 +452,9 @@
   "wheel:VeryLongModeButtonControl",
   "wheel:VeryLongStarButtonControl",
   "CoastDownhills",
-  "DownhillSpeedSurplus"
+  "DownhillSpeedSurplus",
+  "FiskerACCAutoSpeed",
+  "FiskerACCTerrain",
+  "FiskerFollowDriver",
+  "FiskerLateralLCA"
 ]

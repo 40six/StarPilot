@@ -145,6 +145,8 @@ class Controls:
     from openpilot.starpilot.car.gm.model_smoothing import seconds as bolt_smoothing
     self.kona_smoothing = kona_smoothing(self.CP)
     self.bolt_smoothing = bolt_smoothing(self.CP)
+    from openpilot.starpilot.car.fisker import model_smoothing as fisker_smoothing
+    self.fisker_smoothing = fisker_smoothing.maximum(self.CP)
 
     self.CI = interfaces[self.CP.carFingerprint](self.CP)
     self.hyundai_lateral_fault = LateralFaultLatch(self.CP.carFingerprint)
@@ -721,10 +723,12 @@ class Controls:
       else:
         self.subaru_twitch_guard_armed = update_twitch_guard(False, CS.vEgo, CS.standstill)
     kona_tau = getattr(self, "kona_smoothing", 0.)
+    from openpilot.starpilot.car.fisker.model_smoothing import seconds as fisker_smooth_seconds
+    fisker_tau = fisker_smooth_seconds(CS.vEgo, getattr(self, "fisker_smoothing", 0.))
     from openpilot.starpilot.car.subaru.smoothing import seconds as subaru_smooth_seconds, control_maximum
 
     lat_delay = (self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS + subaru_smooth_seconds(CS.vEgo, control_maximum(self)) +
-                 kona_tau + getattr(self, "bolt_smoothing", 0.))
+                 kona_tau + getattr(self, "bolt_smoothing", 0.) + fisker_tau)
     if getattr(self, "volkswagen_smoothing", None) is not None:
       lat_delay += self.volkswagen_smoothing.seconds(int(self.sm.logMonoTime["modelV2"]), time.monotonic_ns())
       if isinstance(self.LaC, LatControlTorque) and self.LaC.chronos_response is not None:

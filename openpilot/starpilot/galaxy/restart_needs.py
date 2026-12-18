@@ -73,6 +73,10 @@ NEEDS: dict[str, tuple[str, str]] = {
   "SubaruStopStartOff": (CAR, ALWAYS),
   "SubaruSNG": (CAR, ALWAYS),
   "SubaruRedneckCruise": (CAR, ALWAYS),
+  "FiskerACCAutoSpeed": (CAR, ALWAYS),
+  "FiskerACCTerrain": (CAR, ALWAYS),
+  "FiskerLateralLCA": (CAR, ALWAYS),
+  "FiskerFollowDriver": (CAR, ALWAYS),
   "preap_radar:mode": (CAR, ALWAYS),
   "preap_radar:offset": (CAR, ALWAYS),
   # Toyota tools page (saved outside the settings gateway; server.py records them).

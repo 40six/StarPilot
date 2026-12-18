@@ -104,14 +104,15 @@ class FiskerSafetyFlags(IntFlag):
 
 
 class FiskerFlagsSP(IntFlag):
-  # Fisker settings. The StarPilot 6.x port carried these in StarPilotCarParams.flags (FPCP);
-  # StarPilot 7 no longer passes that into car code, so they're unwired until FISKER_PORT.md
-  # stage 4 (CarController._fisker_flags returns 0 = baseline). Stored in whichever polarity makes "no flag set" the
+  # Fisker settings (FiskerACCAutoSpeed / FiskerACCTerrain / FiskerLateralLCA params), read at startup by
+  # openpilot/starpilot/car/fisker/preferences.py and handed to CarController.fisker_flags. Stored in whichever
+  # polarity makes "no flag set" the
   # baseline on-vehicle behaviour, so an install with no toggles gets the wire output the
   # port shipped with.
   ACC_AUTO_SPEED_OFF = 1    # ICC_0x52A ICCACCAutoSpdSts forced off (default: on)
   ACC_TERRAIN_ON = 2        # ICC_0x52A ICCACCTerrainSetting forced on (default: off)
   LAT_CTRL_LCA = 4          # 0x1C0 lateral type LCA/TJA (Typ=3) instead of LKA (Typ=1)
+  FOLLOW_DRIVER_OFF = 8     # follow-the-driver override off (default: on)
 
 
 # SecOC-protected message IDs on ADASBUS (from DBC scan).

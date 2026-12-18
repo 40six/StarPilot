@@ -15,6 +15,8 @@ def supported_keys(cp):
   try:
     if cp is None or cp.notCar:
       return ()
+    if cp.brand == 'fisker':
+      return ('IgnoreIgnitionLine',)
     if cp.brand == 'gm' and cp.carFingerprint in tuple(GM):
       return ('RemoteStartBootsComma', 'IgnoreIgnitionLine')
     if (cp.brand == 'hyundai' and cp.carFingerprint in tuple(HKG) and cp.flags & HyundaiFlags.CANFD):

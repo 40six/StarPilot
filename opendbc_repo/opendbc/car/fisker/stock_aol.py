@@ -3,6 +3,8 @@ from opendbc.car import structs
 from opendbc.car.fisker.values import CAR, FiskerSafetyFlags
 
 SECOC_PARAM = int(FiskerSafetyFlags.SECOC.value)
+# D plus the Ocean's E and S drive modes (carstate ACC_DRIVING_GEARS)
+FORWARD_GEARS = (structs.CarState.GearShifter.drive, structs.CarState.GearShifter.eco, structs.CarState.GearShifter.sport)
 
 
 def qualified(cp, *, marked_only=False):
@@ -19,7 +21,7 @@ def qualified(cp, *, marked_only=False):
 
 
 def temporary_restriction(cp, state):
-  """Out of Drive, or an EPS soft mute: keep the latch while the panda denies lateral."""
+  """Out of a forward gear, or an EPS soft mute: keep the latch while the panda denies lateral."""
   return bool(qualified(cp, marked_only=True) and state is not None and state.canValid and not state.canTimeout and
     not state.steerFaultPermanent and not state.accFaulted and
-    (state.gearShifter != structs.CarState.GearShifter.drive or state.steerFaultTemporary))
+    (state.gearShifter not in FORWARD_GEARS or state.steerFaultTemporary))

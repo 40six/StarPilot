@@ -6,7 +6,8 @@ VEHICLE_BOOL_KEYS = frozenset((MUTE_CLUSTER_TAKEOVER, "KonaRadarTesting", "Alpha
                               "SubaruRedneckCruise", "RedneckCruise", "SLCCruiseAdjustments", "ToyotaEnhancedBsm", "ToyotaDashDistanceSync",
                               "GMPedalLongitudinal", "DisableOpenpilotLongitudinal", "LongPitch", "VoltSNG", "SNGHack", "GMAutoHold", "VoltOnePedalMode",
                               "TeslaCoopSteering", "TeslaAOLDisengageOnBrake", "TeslaSpeedSync", "TeslaParkOffroad",
-                              "RemoteStartBootsComma", "HKGRemoteStartBootsComma", "IgnoreIgnitionLine", "TeslaWakeOnCAN"))
+                              "RemoteStartBootsComma", "HKGRemoteStartBootsComma", "IgnoreIgnitionLine", "TeslaWakeOnCAN",
+                              "FiskerACCAutoSpeed", "FiskerACCTerrain", "FiskerLateralLCA", "FiskerFollowDriver"))
 
 
 def confirmation_question(request):
@@ -36,6 +37,9 @@ def confirmation_question(request):
     return f"{verb} AVH ON at the next startup? A bounded request runs once in Park with the engine running."
   if request.key == "SubaruStopStartOff":
     return f"{verb} Stop/Start OFF at the next startup? A bounded request runs once while stationary in Park or Neutral."
+  if request.key in ("FiskerACCAutoSpeed", "FiskerACCTerrain", "FiskerLateralLCA", "FiskerFollowDriver"):
+    from openpilot.starpilot.car.fisker.preferences import confirmation_question as fisker_question
+    return fisker_question(request)
   if request.key == "SubaruSNG":
     return f"{verb} Subaru stop-and-go assistance after the next startup? Factory ACC retains speed control."
   if request.key == "SLCCruiseAdjustments":

@@ -8,7 +8,8 @@ STARTUP_KEYS = ('SubaruAvhStartup', 'SubaruStopStartOff', 'AlphaLongitudinalEnab
                 'DisableOpenpilotLongitudinal', 'ToyotaAutoHold', 'ToyotaEnhancedBsm', 'JeepBrakeHold',
                 'PacificaHybridEcoMaxFutureSpeed',
                 'VoltSNG', 'GMAutoHold', 'VoltOnePedalMode', 'TurnAssist', 'LongPitch',
-                'HondaBoschARadar', 'NAPPedalEnabled', 'NAPRadarEnabled', 'NAPRadarBehindNosecone')
+                'HondaBoschARadar', 'NAPPedalEnabled', 'NAPRadarEnabled', 'NAPRadarBehindNosecone',
+                'FiskerACCAutoSpeed', 'FiskerACCTerrain', 'FiskerLateralLCA', 'FiskerFollowDriver')
 
 
 def _editor_cp(cp):
