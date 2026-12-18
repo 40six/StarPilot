@@ -5,7 +5,6 @@ VCU's basic cruise (VCU_0x358 on bus 0) on cars without ACC coded.
 
 import pytest
 
-from cereal import custom
 from opendbc.can import CANPacker
 from opendbc.car import Bus
 from opendbc.car.common.conversions import Conversions as CV
@@ -32,8 +31,7 @@ ACC_STATES = {
 
 def run_carstate(acc_state: int, set_speed: int, mph: bool, vcu_state: int = 0, vcu_set_speed: int = 255):
   CP = CarInterface.get_non_essential_params(CAR.FISKER_OCEAN)
-  FPCP = custom.StarPilotCarParams.new_message()
-  CS = CarState(CP, FPCP)
+  CS = CarState(CP)
   parsers = CS.get_can_parsers(CP)
   packer = CANPacker(DBC[CAR.FISKER_OCEAN][Bus.pt])
 
@@ -47,7 +45,7 @@ def run_carstate(acc_state: int, set_speed: int, mph: bool, vcu_state: int = 0, 
   ]
   for cp in parsers.values():
     cp.update([(0, frames)])
-  ret, _ = CS.update(parsers, None)
+  ret = CS.update(parsers)
   return ret
 
 
@@ -90,7 +88,7 @@ def test_cruise_state_from_vcu_basic_cruise(vcu_state):
 def _acc_faulted_sequence(states, gear):
   """Feed one ADAS_0x313 frame per ACC state at the given VCU_GearSig and return accFaulted after each."""
   CP = CarInterface.get_non_essential_params(CAR.FISKER_OCEAN)
-  CS = CarState(CP, custom.StarPilotCarParams.new_message())
+  CS = CarState(CP)
   parsers = CS.get_can_parsers(CP)
   packer = CANPacker(DBC[CAR.FISKER_OCEAN][Bus.pt])
   out = []
@@ -101,7 +99,7 @@ def _acc_faulted_sequence(states, gear):
     ]
     for cp in parsers.values():
       cp.update([(0, frames)])
-    ret, _ = CS.update(parsers, None)
+    ret = CS.update(parsers)
     out.append(ret.accFaulted)
   return out
 
@@ -119,7 +117,7 @@ def test_acc_deactivation_blip_is_not_a_fault():
 
 def _available_sequence(states, gear=4):
   CP = CarInterface.get_non_essential_params(CAR.FISKER_OCEAN)
-  CS = CarState(CP, custom.StarPilotCarParams.new_message())
+  CS = CarState(CP)
   parsers = CS.get_can_parsers(CP)
   packer = CANPacker(DBC[CAR.FISKER_OCEAN][Bus.pt])
   out = []
@@ -128,7 +126,7 @@ def _available_sequence(states, gear=4):
               packer.make_can_msg("VCU_0x214", CANBUS.pt, {"VCU_GearSig": gear})]
     for cp in parsers.values():
       cp.update([(0, frames)])
-    ret, _ = CS.update(parsers, None)
+    ret = CS.update(parsers)
     out.append(ret.cruiseState.available)
   return out
 
@@ -153,25 +151,6 @@ def test_persistent_acc_failure_in_drive_is_a_fault(acc_state):
   assert out[-1]
 
 
-def test_oem_121_counter_synced_only_after_window_restart():
-  # Until the first SecOC window restart (reset-flag change) the wrap count is unknown, so the
-  # rebuilt 0x121 counter must not be trusted; after it, wraps are counted from the restart.
-  CP = CarInterface.get_non_essential_params(CAR.FISKER_OCEAN)
-  CS = CarState(CP, custom.StarPilotCarParams.new_message())
-  parsers = CS.get_can_parsers(CP)
-  packer = CANPacker(DBC[CAR.FISKER_OCEAN][Bus.pt])
-  synced, full = [], []
-  for wire, rflag in [(40, 1), (63, 1), (2, 1), (1, 2), (2, 2), (63, 2), (0, 2), (1, 2)]:
-    msg = packer.make_can_msg("ADAS_0x121", CANBUS.cam, {"ADAS_121_SSecOC_Fresh_Byte0": (wire << 2) | rflag})
-    for cp in parsers.values():
-      cp.update([(0, [msg])])
-    CS.update(parsers, None)
-    synced.append(CS.oem_121_ctr_synced)
-    full.append(CS.oem_121_secoc_full_ctr)
-  assert synced == [False, False, False, True, True, True, True, True]
-  assert full[3:] == [1, 2, 63, 64, 65]
-
-
 def _feed_1d0(cs, parsers, packer, frames):
   """Feed a sequence of (wire, rflag) ADAS_0x1D0 frames and return the reconstructed
   full counters (CS.oem_1d0_secoc_full_ctr after each)."""
@@ -181,7 +160,7 @@ def _feed_1d0(cs, parsers, packer, frames):
                               {"ADAS_1D0_SSecOC_Fresh_Byte0": ((wire & 0x3F) << 2) | (rflag & 0x3)})
     for cp in parsers.values():
       cp.update([(0, [msg])])
-    cs.update(parsers, None)
+    cs.update(parsers)
     out.append(cs.oem_1d0_secoc_full_ctr)
   return out
 
@@ -192,8 +171,7 @@ def test_secoc_full_counter_restarts_cleanly_across_reset():
   # follow 1..102 then restart at 1 — never gain an extra 64-frame wrap from the wire drop
   # at the restart (the on-vehicle abort=8: delivered counter ran OEM+64).
   CP = CarInterface.get_non_essential_params(CAR.FISKER_OCEAN)
-  FPCP = custom.StarPilotCarParams.new_message()
-  CS = CarState(CP, FPCP)
+  CS = CarState(CP)
   parsers = CS.get_can_parsers(CP)
   packer = CANPacker(DBC[CAR.FISKER_OCEAN][Bus.pt])
 
@@ -206,3 +184,19 @@ def test_secoc_full_counter_restarts_cleanly_across_reset():
   # not jump to 65 (= 64 + 1), which was the +64 bug.
   restart = _feed_1d0(CS, parsers, packer, [(1, 3), (2, 3), (3, 3)])
   assert restart == [1, 2, 3], restart
+
+
+def test_icc_52a_not_seen_until_a_real_frame_arrives():
+  # The parser serves zeroed defaults before the ICC's first 0x52A; spoofing those would send the
+  # ADAS an all-zero settings frame, so the spoof stays off until a real frame is received.
+  CP = CarInterface.get_non_essential_params(CAR.FISKER_OCEAN)
+  CS = CarState(CP)
+  parsers = CS.get_can_parsers(CP)
+  packer = CANPacker(DBC[CAR.FISKER_OCEAN][Bus.pt])
+  CS.update(parsers)
+  assert not CS.icc_52a_seen
+  msg = packer.make_can_msg("ICC_0x52A", CANBUS.pt, {"ICC_0x52AAliveCounter": 3})
+  for cp in parsers.values():
+    cp.update([(10_000_000, [msg])])
+  CS.update(parsers)
+  assert CS.icc_52a_seen and CS.icc_52a_alive == 3

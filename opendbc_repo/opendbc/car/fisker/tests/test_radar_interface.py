@@ -9,7 +9,7 @@ def make_ri(radar_present=True):
   fingerprint = {i: {} for i in range(8)}
   if radar_present:
     fingerprint[CANBUS.radar][RADAR_HEADER] = 32
-  CP = CarInterface.get_params(CAR.FISKER_OCEAN, fingerprint, [], False, False, False, None)
+  CP = CarInterface.get_params(CAR.FISKER_OCEAN, fingerprint, [], False, False, False)
   return CarInterface.RadarInterface(CP), CP
 
 

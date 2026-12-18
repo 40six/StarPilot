@@ -20,7 +20,6 @@ VisualAlert = structs.CarControl.HUDControl.VisualAlert
 
 # CAN IDs of the SecOC-protected actuator messages we transmit.
 STEER_CAN_ID = 0x1D0
-ACCEL_CAN_ID = 0x121
 
 # 0x1D0 SecOC candidate pool (race-free handover; see opendbc/safety/modes/fisker.h).
 # Instead of transmitting one 0x1D0 on bus 0 and fighting OEM's identical next frame for
@@ -43,23 +42,6 @@ LAT_CANDIDATE_BUS = 1        # addressed to the MRR link; panda rejects it after
 # overwrite earlier ones in panda, so the angle used is always the newest available.
 LAT_CANDIDATE_WINDOW = 11    # number of candidates per tick
 LAT_CANDIDATE_LEAD = 1       # how many below OEM's observed counter to start (straddle it)
-
-# 0x121 accel candidate pool: the same mechanism for longitudinal. With ADAS 3.1.1 + ACC coded
-# the OEM ADAS runs a real ACC; it controls speed through 0x121 alone (0x117 Typ=1, 0x118 ESP
-# channel Off — 0x118 is only the AEB channel). Taking over 0x121/0x117/0x118 outright faulted
-# the ADAS irreversibly within 100 ms of ACC going Active (on-vehicle 2026-11-09). So instead
-# openpilot rides INSIDE the ADAS's own ACC session: only the AccelReq value of the ADAS's own
-# 0x121 is replaced, re-signed for the ADAS's own counter; 0x117/0x118 (and AEB) are untouched.
-# Panda forwards the ADAS's original 0x121 whenever no matching candidate is ready.
-LONG_CANDIDATE_ADDR = 0x5A1  # carries an 0x121 payload; panda-internal (never on a real bus)
-LONG_CANDIDATE_BUS = 1
-LONG_CANDIDATE_WINDOW = 11
-LONG_CANDIDATE_LEAD = 1
-# How far openpilot's accel may move away from the ADAS's own request (m/s²). Both 0 =
-# pass-through: the substituted frame carries the ADAS's own AccelReq (step 2: prove the
-# substitution itself is transparent before letting openpilot change anything).
-LONG_SUB_MAX_ACCEL_DELTA = 0.0
-LONG_SUB_MAX_DECEL_DELTA = 0.0
 
 # Steering angle tracking compensation (CarController._update_angle_comp).
 ANGLE_COMP_TAU_S = 20.0         # integration time constant: a 1 deg gap is learned in ~20 s
@@ -194,7 +176,7 @@ class CarController(CarControllerBase):
     # Snap-once (not continuous-mirror) is essential: mirroring OEM every tick emits a
     # DUPLICATE whenever our 100 Hz read phase catches the same OEM frame twice, which
     # the EPS rejects. Re-snap on a GW Reset boundary (counter restarts there). 0x1D0 and
-    # 0x121 share the index (same 100 Hz restart), so the longitudinal path uses it too.
+    # 0x121 share the index (same 100 Hz restart).
     self.secoc_window_ctr = 0
     self.was_tx_secoc_prev = False  # rising edge of "transmitting any SecOC PDU" -> seed counter
     self.secoc_reset_prev = None    # GW reset change while transmitting -> re-seed to the new window
@@ -297,13 +279,16 @@ class CarController(CarControllerBase):
     self._resume_tq_frames = 0
     carlog.info(f"Fisker follow-the-driver override {'on' if self.follow_driver else 'off'}")
 
-    # StarPilot Always On Lateral state, set by card.py each tick before apply()
-    # (StarPilotCard.always_on_lateral_enabled). Replaces sunnypilot's CC_SP.mads.active.
-    self.always_on_lateral_enabled = False
+    # Always On Lateral session. StarPilot 7 runs AOL through its own framework (panda-acknowledged
+    # lateral permission, surfaced to car code as CC.latActive); the Fisker AOL adapter is FISKER_PORT.md
+    # stage 3 and will drive this. Until then the lateral session is openpilot engagement only.
+    self.aol_lateral_session = False
 
   def _fisker_flags(self) -> int:
-    # FPCP (StarPilotCarParams) is attached by CarInterfaceBase after __init__.
-    return int(self.FPCP.flags) if self.FPCP is not None else 0
+    # The StarPilot 6.x port read these from StarPilotCarParams.flags (FPCP), which StarPilot 7
+    # no longer passes into car code. Baseline until the Fisker settings are rewired
+    # (FISKER_PORT.md stage 4): LKA steering type, ACC auto speed on, terrain off.
+    return 0
 
   def _maybe_verify_key(self, CS) -> None:
     """Verify the stored SecOC key against the GW sync MAC once at startup."""
@@ -371,7 +356,7 @@ class CarController(CarControllerBase):
     stamped = stamp_secoc(self.secoc_key, can_id, data, trip, reset, msg_counter)
     return addr, stamped, bus
 
-  def update(self, CC, CS, now_nanos, starpilot_toggles=None):
+  def update(self, CC, CS, now_nanos):
     actuators = CC.actuators
     can_sends = []
 
@@ -399,7 +384,7 @@ class CarController(CarControllerBase):
     # while openpilot is actively injecting (time-based relay + 0x5D0 candidate pool).
     #
     # Engagement variables:
-    #   `engaged`     – ACC OR lateral session. Gates the long path + SecOC housekeeping.
+    #   `engaged`     – ACC OR lateral session. Gates SecOC housekeeping and Panda's permission.
     #   `lat_engaged` – lateral session only. Gates the lateral TX (0x1D0 + 0x1C0) and the
     #                   OEM-counter seeding (which only matters when we're about to start
     #                   transmitting). Rising edge of lat_engaged is the moment we snap
@@ -417,13 +402,11 @@ class CarController(CarControllerBase):
     # (which also killed openpilot's auto-lane-change nudge detection since ALC
     # watches steeringPressed too). Separating the two sensitivities lets light
     # nudges feed ALC while hard overpower releases the EPS.
-    # StarPilot port: the lateral session (sunnypilot's `mads.active`) is "openpilot is
-    # engaged" (selfdriveState.enabled -> CC.enabled: enabled/softDisabling/overriding) OR
-    # StarPilot Always On Lateral is enabled (set by card.py from StarPilotCard each tick;
-    # AOL already excludes park/no-calibration/etc., the analogue of MADS `paused`). Only
-    # then do we have any business TXing on 0x1D0/0x1C0; otherwise OEM lateral passes
-    # through untouched.
-    lat_session = bool(CC.enabled) or bool(self.always_on_lateral_enabled)
+    # The lateral session is "openpilot is engaged" (selfdriveState.enabled -> CC.enabled:
+    # enabled/softDisabling/overriding) OR an Always On Lateral session (aol_lateral_session, set
+    # by the Fisker AOL adapter once ported). Only then do we have any business TXing on
+    # 0x1D0/0x1C0; otherwise OEM lateral passes through untouched.
+    lat_session = bool(CC.enabled) or bool(self.aol_lateral_session)
     engaged = (CS.out.cruiseState.enabled or lat_session) and secoc_ok
     lat_engaged = lat_session and secoc_ok
     # Pause actuation below ~1 mph so the wheel doesn't creep/center at a stop (we keep the
@@ -692,7 +675,7 @@ class CarController(CarControllerBase):
 
     if tx_lateral:
       # Counters (alive_1d0/1c0, secoc_window_ctr) were seeded/incremented just above.
-      # Lateral control type: sunnypilot FiskerLateralType toggle. Flag set = LCA/TJA
+      # Lateral control type: FiskerFlagsSP.LAT_CTRL_LCA setting. Flag set = LCA/TJA
       # (Typ=3), flag clear = LKA (Typ=1, baseline). The Ocean's EPS has historically
       # only honoured LKA, so defaulting to 1 keeps the port working.
       lat_ctrl_typ = 3 if (self._fisker_flags() & FiskerFlagsSP.LAT_CTRL_LCA.value) else 1
@@ -780,29 +763,6 @@ class CarController(CarControllerBase):
       #   can_sends.append(self.fcan.create_eps_spoof_0x1c2(CS.eps_1c2_values))
       #   self.last_spoofed_eps_1c2_alive = CS.eps_1c2_alive
 
-    # ---- Longitudinal: AccelReq substitution inside the OEM ADAS's own ACC (0x5A1 -> 0x121) ----
-    # Only while the ADAS's ACC is commanding (cruiseState.enabled comes from its 0x313),
-    # openpilot is long-active and the driver isn't on the gas. Each candidate is the ADAS's
-    # latest 0x121 with AccelReq replaced, stamped for a counter around the ADAS's current one;
-    # panda swaps in the one matching the ADAS's next frame (fisker_fwd_modify) and forwards
-    # the ADAS's own frame otherwise, so a miss just means one frame of stock ACC.
-    # Sign with the GW reset counter whose low bits the ADAS's 0x121 is using: its window
-    # restarts ~10 ms after GW_Syn_All announces a new reset counter (and can briefly lead it).
-    long_reset = next((r for r in (reset, reset - 1, reset + 1) if (r & 0x3) == CS.oem_121_rflag), None)
-    if (self.CP.openpilotLongitudinalControl and secoc_ok and CC.longActive and
-        CS.out.cruiseState.enabled and not CS.out.gasPressed and CS.oem_121_ctr_synced and
-        long_reset is not None):
-      oem_accel = CS.oem_121_accel
-      accel = oem_accel + float(np.clip(actuators.accel - oem_accel,
-                                        -LONG_SUB_MAX_DECEL_DELTA, LONG_SUB_MAX_ACCEL_DELTA))
-      for k in range(-LONG_CANDIDATE_LEAD, LONG_CANDIDATE_WINDOW - LONG_CANDIDATE_LEAD):
-        secoc_k = CS.oem_121_secoc_full_ctr + k
-        if secoc_k < 1:
-          continue  # counter restarts at 1 each window
-        accel_msg = self.fcan.create_accel_substitute(CS.oem_121_values, accel, (CS.oem_121_alive + k) % 15)
-        _addr, stamped, _bus = self._stamp(accel_msg, ACCEL_CAN_ID, trip, long_reset, secoc_k)
-        can_sends.append((LONG_CANDIDATE_ADDR, stamped, LONG_CANDIDATE_BUS))
-
     # ---- ICC SVS / BSD / APA settings (0x35B, ICC on bus 0 -> ADAS module on bus 2) ----
     # Optional: only relayed when ICC_0x35B_OVERRIDES has entries. Panda blocks the ICC's own
     # 0x35B only while our copies are arriving, so with no overrides it's forwarded untouched.
@@ -832,11 +792,11 @@ class CarController(CarControllerBase):
     # whenever openpilot has recently emitted its own copy (time-gated, not
     # controls_allowed-gated — same reason as above).
     if CS.icc_52a_seen and CS.icc_52a_alive != self.last_spoofed_icc_alive:
-      # Honour the sunnypilot UI toggles:
+      # Honour the Fisker settings (FiskerFlagsSP; baseline until rewired in stage 4):
       #   FiskerACCAutoSpeed → ACC_AUTO_SPEED_OFF flag → clears byte-4 bit 35
       #   FiskerACCTerrain   → ACC_TERRAIN_ON flag    → sets byte-6 bit 0
       # Flags are stored in whichever polarity makes "no flag" = baseline behaviour.
-      # ICC_0x52A_OVERRIDES (edited live from the web HUD) goes on top and wins.
+      # ICC_0x52A_OVERRIDES goes on top and wins.
       acc_auto_speed = not bool(self._fisker_flags() & FiskerFlagsSP.ACC_AUTO_SPEED_OFF.value)
       terrain_setting = bool(self._fisker_flags() & FiskerFlagsSP.ACC_TERRAIN_ON.value)
       can_sends.append(self.fcan.create_icc_spoof_0x52a(CS.icc_52a_values,

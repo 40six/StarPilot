@@ -353,6 +353,7 @@ class TestFwFingerprintTiming(unittest.TestCase):
       'toyota': 0.7,
       'volkswagen': 0.65,
       'rivian': 0.3,
+      'fisker': 0.02,  # empty FW_QUERY_CONFIG.requests => ~0 query time
       'psa': 0.1,
       'mg': 0.1,
       'leapmotor': 0.1,

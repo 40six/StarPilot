@@ -7,7 +7,6 @@ import random
 
 import pytest
 
-from cereal import custom
 from opendbc.can import CANPacker, CANParser
 from opendbc.can.dbc import DBC as DBCFile
 from opendbc.car import structs
@@ -70,9 +69,9 @@ def test_create_icc_0x35b(overrides):
 
 def _controller_sends(icc_frames):
   CP = CarInterface.get_non_essential_params(CAR.FISKER_OCEAN)
-  CI = CarInterface(CP, custom.StarPilotCarParams.new_message())
+  CI = CarInterface(CP)
   CI.CS.icc_0x35b_frames = icc_frames
-  _, can_sends = CI.apply(structs.CarControl().as_reader(), 0, None)
+  _, can_sends = CI.apply(structs.CarControl().as_reader(), 0)
   return [msg for msg in can_sends if msg[0] == 0x35B]
 
 

@@ -3,7 +3,7 @@ from opendbc.car.interfaces import CarInterfaceBase
 from opendbc.car.fisker.carcontroller import CarController
 from opendbc.car.fisker.carstate import CarState
 from opendbc.car.fisker.radar_interface import RADAR_HEADER, RadarInterface
-from opendbc.car.fisker.values import CANBUS, CarControllerParams, FiskerSafetyFlags
+from opendbc.car.fisker.values import CANBUS, FiskerSafetyFlags
 
 
 class CarInterface(CarInterfaceBase):
@@ -12,16 +12,11 @@ class CarInterface(CarInterfaceBase):
   RadarInterface = RadarInterface
 
   @staticmethod
-  def get_pid_accel_limits(CP, current_speed, cruise_speed):
-    # the planner/PID must know the car's cap, or it winds up against the controller's clip
-    return CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX
-
-  @staticmethod
   def _get_params(ret: structs.CarParams, candidate, fingerprint, car_fw,
                   alpha_long, is_release, docs) -> structs.CarParams:
     ret.brand = "fisker"
-    # CarState reads the Ocean's OEM blind-spot alerts from the ADAS bus.
-    ret.enableBsm = True
+    # CarState always reads the Ocean's OEM blind-spot alerts from the ADAS bus (0x315). StarPilot 7
+    # moved enableBsm to CarParams.deprecated; only Hyundai still reads it, so it isn't set here.
     ret.safetyConfigs = [get_safety_config(structs.CarParams.SafetyModel.fisker)]
 
     ret.steerControlType = structs.CarParams.SteerControlType.angle
@@ -35,26 +30,20 @@ class CarInterface(CarInterfaceBase):
     # saturation. Advisory only -- does not change steering behavior or any safety limit.
     ret.steerLimitTimer = 2.0
     # Low-speed wiggle (route 000000ca): below ~6 m/s the model's desired curvature itself
-    # oscillates at ~1 Hz (~0.37 1/km rms -> ~0.9 deg of wheel), and the EPS tracks it faithfully
-    # (wheel and command oscillate together). Same remedy as Rivian/Subaru: smooth the model's
-    # curvature at low speed, tapering 0.4 s at <=2 m/s to 0 at 8 m/s. The smoothing time is
-    # added to the lateral delay, so the model looks that much further ahead and adds no lag.
-    ret.lateralSmoothSeconds = 0.4
+    # oscillates at ~1 Hz (~0.37 1/km rms -> ~0.9 deg of wheel), and the EPS tracks it faithfully.
+    # The 6.x port smoothed the model's curvature at low speed (0.4 s at <=2 m/s tapering to 0 at
+    # 8 m/s) through a CarParams.lateralSmoothSeconds field. StarPilot 7 has no such field;
+    # lateral smoothing is set in modeld/controlsd and is re-applied there in FISKER_PORT.md stage 4.
     ret.steerAtStandstill = True
 
     # SecOC is mandatory on Ocean. The 16-byte AES key must be in params under "SecOCKey".
     ret.secOcRequired = True
     ret.safetyConfigs[0].safetyParam |= FiskerSafetyFlags.SECOC.value
 
-    ret.alphaLongitudinalAvailable = True
-    if alpha_long:
-      ret.openpilotLongitudinalControl = True
-      ret.safetyConfigs[0].safetyParam |= FiskerSafetyFlags.LONG_CONTROL.value
-      ret.longitudinalActuatorDelay = 0.30
-      # vEgoStopping / vEgoStarting were moved to the CarParams deprecated group in
-      # this openpilot release — they no longer gate the stop/start state machine, so
-      # we don't set them here. Longitudinal stop/start defaults for the Ocean can be
-      # tuned via stopAccel / startAccel later once we have on-vehicle logs.
+    # Stock ACC only. openpilot longitudinal is not ported to StarPilot 7 (FISKER_PORT.md): the
+    # stock ADAS keeps speed control, openpilotLongitudinalControl stays False and the panda
+    # safety mode has no 0x121 in its TX allow-list.
+    ret.alphaLongitudinalAvailable = False
 
     ret.minSteerSpeed = 0.0
 
@@ -64,10 +53,7 @@ class CarInterface(CarInterfaceBase):
     ret.radarUnavailable = RADAR_HEADER not in fingerprint[CANBUS.radar]
     ret.radarDelay = 0.08   # measured -> published: radar MeasTime vs the cycle's last frame, median ~80 ms on bus 1
 
-    # Lateral-only by default: openpilotLongitudinalControl stays False unless alpha_long
-    # is enabled, and the fisker panda safety mode without the LONG flag has no accel
-    # (0x121) in its TX allow-list, so the firmware physically blocks longitudinal — only
-    # steering (0x1D0) can go out. Engagement is additionally gated by secOcRequired +
-    # GW-sync key verification in the carcontroller (wrong/absent key => no steering).
+    # Engagement is gated by secOcRequired + GW-sync key verification in the carcontroller
+    # (wrong/absent key => no steering).
     ret.dashcamOnly = False
     return ret

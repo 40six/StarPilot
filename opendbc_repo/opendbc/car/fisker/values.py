@@ -95,31 +95,18 @@ class CarControllerParams:
   )
 
   STEER_STEP = 1                          # 0x1D0 sent every frame (10 ms ≈ 100 Hz) — verify cycle from logs
-  # Capped at 1.0 (was 2.0): the stock ACC never asked for more than ~0.9 m/s2 in recorded drives, and in
-  # 000000c6--51d13b87bd--1 the car faulted itself (VCU_ACCRdy dropped, ACC Failure, ESP/AEB faults) after
-  # accelerating at ~1.5 m/s2 for ~0.6 s, 0.4-0.6 above our request (which had peaked at +1.29), most
-  # likely tripping an actual-vs-requested acceleration plausibility check. Panda enforces the same cap
-  # (FISKER_ACCEL_MAX in safety/modes/fisker.h).
-  ACCEL_MAX = 1.0                         # m/s²
-  ACCEL_MIN = -3.5                        # m/s²
-
-  # 0x121 ADAS_LgtCtrl_AccelReq scale: 0.0004882 m/s²/LSB, offset -16
-  ACCEL_SCALE = 0.0004882
-  ACCEL_OFFSET = -16.0
 
 
 class FiskerSafetyFlags(IntFlag):
-  LONG_CONTROL = 1
+  # Bit 1 (value 1) was LONG_CONTROL in the StarPilot 6.x port; openpilot longitudinal isn't
+  # ported (FISKER_PORT.md), so it's unused. SECOC keeps its value so the panda param stays the same.
   SECOC = 2
 
 
-class FiskerFlags(IntFlag):
-  LONG_CONTROL = 1
-
-
 class FiskerFlagsSP(IntFlag):
-  # StarPilot port: these live in StarPilotCarParams.flags (FPCP.flags) instead of
-  # sunnypilot's CarParamsSP.flags. Stored in whichever polarity makes "no flag set" the
+  # Fisker settings. The StarPilot 6.x port carried these in StarPilotCarParams.flags (FPCP);
+  # StarPilot 7 no longer passes that into car code, so they're unwired until FISKER_PORT.md
+  # stage 4 (CarController._fisker_flags returns 0 = baseline). Stored in whichever polarity makes "no flag set" the
   # baseline on-vehicle behaviour, so an install with no toggles gets the wire output the
   # port shipped with.
   ACC_AUTO_SPEED_OFF = 1    # ICC_0x52A ICCACCAutoSpdSts forced off (default: on)
@@ -131,7 +118,6 @@ class FiskerFlagsSP(IntFlag):
 # DataId in the AUTOSAR Short SecOC profile equals the CAN message ID for these.
 SECOC_TX_MSGS = {
   0x1D0: "ADAS_0x1D0",   # steering angle command
-  0x121: "ADAS_0x121",   # accel command
 }
 SECOC_SYNC_MSG = (0x20, "GW_Syn_All")    # 50 ms, full 40-bit freshness on wire
 
@@ -140,7 +126,7 @@ SECOC_SYNC_MSG = (0x20, "GW_Syn_All")    # 50 ms, full 40-bit freshness on wire
 # (fiskercan.create_icc_spoof_0x52a) with these signals replaced. Everything else, including the
 # E2E AliveCounter, passes through from the ICC's frame and the CheckSum is patched. The defaults
 # below are what enable ACC (byte 4 = 0x5B with auto speed on). ICCACCAutoSpdSts and
-# ICCACCTerrainSetting default to FiskerFlagsSP (FPCP.flags; baseline auto speed on, terrain off); an
+# ICCACCTerrainSetting default to FiskerFlagsSP (baseline auto speed on, terrain off); an
 # entry here wins over them. (The sunnypilot web HUD live editor is not part of the StarPilot port.)
 # Raw values; names from the DBC.
 ICC_0x52A_OVERRIDES: dict[str, float] = {
@@ -217,7 +203,7 @@ assert not (ICC_0x35B_OVERRIDES.keys() & ICC_0x35B_PASSTHROUGH), "ICC_0x35B pass
 # to keep the brand out of fw_versions.get_brand_ecu_matches — otherwise upstream's
 # `len(brand_matches[b])` divide-by-zero crashes card at startup. The fw_version_regex
 # is not part of StarPilot's FwQueryConfig, so it is omitted.
-FW_QUERY_CONFIG = FwQueryConfig(requests=[])
+FW_QUERY_CONFIG = FwQueryConfig(requests=[], fw_version_regex=b"")
 
 
 DBC = CAR.create_dbc_map()

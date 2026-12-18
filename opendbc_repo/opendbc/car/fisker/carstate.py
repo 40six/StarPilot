@@ -1,5 +1,4 @@
 
-from cereal import custom
 from opendbc.can import CANDefine, CANParser
 from opendbc.car import Bus, structs
 from opendbc.car.common.conversions import Conversions as CV
@@ -140,8 +139,8 @@ EPS_0x1C2_SIGNALS = (
 
 
 class CarState(CarStateBase):
-  def __init__(self, CP, FPCP):
-    super().__init__(CP, FPCP)
+  def __init__(self, CP):
+    super().__init__(CP)
     # The gateway mirrors the body/HMI signals (gear, pedal, doors, seatbelt,
     # blinkers, MFSS buttons) onto ADASBUS, so the port reads everything from
     # a single bus (Bus.pt = ADASBUS). No IBUS1 tap is required.
@@ -174,20 +173,6 @@ class CarState(CarStateBase):
     self._oem_secoc_wire_last = 0
     self._oem_secoc_rflag_last = None   # 0x1D0's own reset flag (byte0 & 3); window-restart key
     self.oem_1d0_rflag = 0              # reset flag on OEM's latest 0x1D0 (which window it's still in)
-    # OEM ADAS_0x121 (accel request): the frame openpilot longitudinal substitutes into (see
-    # carcontroller). Same SecOC counter reconstruction as 0x1D0, keyed on 0x121's own reset flag.
-    self.oem_121_values: dict[str, float] = {}
-    self.oem_121_alive = 0
-    self.oem_121_accel = 0.0
-    self.oem_121_rflag = 0
-    self.oem_121_secoc_full_ctr = 0
-    # The wrap count is only known once a window restart has been seen: until then the counter
-    # may already be past 63 and the rebuilt value off by 64 (wrong MAC), so don't sign with it.
-    self.oem_121_ctr_synced = False
-    self._oem_121_wraps = 0
-    self._oem_121_wire_last = 0
-    self._oem_121_rflag_last = None
-
     # ICC_0x52A cached values. This is the ICC settings frame we spoof on bus 2 when
     # cruise is engaged: we forward every OEM signal untouched EXCEPT ICCACCFuncTyp
     # (which we force to 2 so the ADAS module treats us as "type-2" ACC). Storing the
@@ -232,11 +217,10 @@ class CarState(CarStateBase):
     # Button state edge detection
     self._prev_button_state = dict.fromkeys(BUTTON_SIGNAL_TO_TYPE, 0)
 
-  def update(self, can_parsers, starpilot_toggles):
+  def update(self, can_parsers) -> structs.CarState:
     cp_pt = can_parsers[Bus.pt]
     cp_cam = can_parsers[Bus.cam]
     ret = structs.CarState()
-    fp_ret = custom.StarPilotCarState.new_message()
 
     # ---- Speed (wheel speeds + cluster) ----------------------------------
     wsf = cp_pt.vl["ESP_0x115"]
@@ -540,24 +524,6 @@ class CarState(CarStateBase):
     self._oem_secoc_rflag_last = cur_rflag
     self.oem_1d0_secoc_full_ctr = self._oem_secoc_wraps * 64 + cur_wire
 
-    # OEM ADAS_0x121: snapshot the whole frame and rebuild its full SecOC counter exactly as
-    # for 0x1D0 above. Verified on-vehicle 2026-11-09 (ADAS 3.1.1): re-signing the OEM's own
-    # 0x121 with this counter reproduced its MAC on 1941 of 1942 frames.
-    oem_121 = cp_cam.vl["ADAS_0x121"]
-    self.oem_121_values = dict(oem_121)
-    self.oem_121_alive = int(oem_121["ADAS_121_AliveCounter"])
-    self.oem_121_accel = float(oem_121["ADAS_LgtCtrl_AccelReq"])
-    fresh121 = int(oem_121["ADAS_121_SSecOC_Fresh_Byte0"])
-    wire121, self.oem_121_rflag = (fresh121 >> 2) & 0x3F, fresh121 & 0x3
-    if self._oem_121_rflag_last is None or self.oem_121_rflag != self._oem_121_rflag_last:
-      self.oem_121_ctr_synced = self._oem_121_rflag_last is not None
-      self._oem_121_wraps = 0
-    elif wire121 < self._oem_121_wire_last:
-      self._oem_121_wraps += 1
-    self._oem_121_wire_last = wire121
-    self._oem_121_rflag_last = self.oem_121_rflag
-    self.oem_121_secoc_full_ctr = self._oem_121_wraps * 64 + wire121
-
     # ---- EPS lateral status (0x1C2) — snapshot for the spoof --------------
     # EPS publishes this on bus 0 at ~50 Hz. During our MADS engagement we re-emit
     # it on bus 2 with EPS_AdasLatCtrlSts forced to Available (see
@@ -574,7 +540,9 @@ class CarState(CarStateBase):
     icc52a = cp_pt.vl["ICC_0x52A"]
     self.icc_52a_values = {k: icc52a[k] for k in ICC_0x52A_SIGNALS}
     self.icc_52a_alive = int(icc52a["ICC_0x52AAliveCounter"])
-    self.icc_52a_seen = True
+    # Only once a real ICC frame has arrived: the parser serves zeroed defaults before that, and
+    # spoofing those would hand the ADAS an all-zero settings frame.
+    self.icc_52a_seen = cp_pt.ts_nanos["ICC_0x52A"]["ICC_0x52AAliveCounter"] > 0
 
     # ---- ICC_0x35B frames relayed to the ADAS module by carcontroller ----
     self.icc_0x35b_frames = get_new_frames(cp_pt, "ICC_0x35B")
@@ -593,7 +561,7 @@ class CarState(CarStateBase):
     ])
     self.secoc_sync_seen = True
 
-    return ret, fp_ret
+    return ret
 
   @staticmethod
   def get_can_parsers(CP):
@@ -641,7 +609,6 @@ class CarState(CarStateBase):
       # the very first re-engage frame is what surfaces as "ADAS error" on the cluster.
       ("ADAS_0x1C0", 100),  # ADAS_1C0_AliveCounter
       ("ADAS_0x1D0", 100),  # ADAS_1D0_AliveCounter + ADAS_1D0_SSecOC_Fresh_Byte0
-      ("ADAS_0x121", 100),  # OEM accel request — the frame openpilot long substitutes into
     ]
     return {
       Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], pt_msgs, CANBUS.pt),

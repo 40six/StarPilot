@@ -1,6 +1,5 @@
 import pytest
 
-from cereal import custom
 from opendbc.can import CANPacker
 from opendbc.car import Bus, structs
 import opendbc.car.fisker.carcontroller as ccmod
@@ -29,9 +28,8 @@ def car(monkeypatch):
   monkeypatch.setattr(ccmod, "FOLLOW_DRIVER_OFF_FILE", None)   # follow-the-driver on, whatever the device has
   cp = CarInterface.get_non_essential_params(CAR.FISKER_OCEAN)
   cp.secOcKeyAvailable = True
-  sp = custom.StarPilotCarParams.new_message()
-  cs = CarState(cp, sp)
-  return cp, sp, cs
+  cs = CarState(cp)
+  return cp, cs
 
 
 @pytest.mark.parametrize('last,measured,speed', [(-1.8125, 3.3125, 18.52), (18.875, 11.6875, 18.78), (46.875, 41.25, 10.4)])
@@ -40,11 +38,10 @@ def car(monkeypatch):
 def test_override_releases_immediately_without_angle_jump(car, last, measured, speed, cruise, follow):
   # Follow off: the override drops Req at once. Follow on: Req stays active and the angle starts
   # moving toward the wheel. Either way there's no jump, and the override bit is signalled.
-  cp, sp, cs = car
+  cp, cs = car
   controller = CarController(DBC[CAR.FISKER_OCEAN], cp)
   controller.follow_driver = follow
   controller.was_lat_active_prev = True   # steering was active when the override started
-  controller.FPCP = sp
   controller.secoc_key_verified = True
   controller.secoc_key = bytes(16)  # synthetic key, no vehicle credentials
   controller.apply_angle_last = last
@@ -54,7 +51,7 @@ def test_override_releases_immediately_without_angle_jump(car, last, measured, s
   cs.driver_intervening = True
   cc = structs.CarControl(latActive=True)
   cc.actuators.steeringAngleDeg = last
-  controller.always_on_lateral_enabled = True  # StarPilot AOL session (was MADS active)
+  controller.aol_lateral_session = True  # Always On Lateral session (was MADS active)
   _, frames = controller.update(cc.as_reader(), cs, 0)
   messages = {addr: data for addr, data, bus in frames if bus == CANBUS.pt}
   assert (messages[0x1C0][3] >> 6) & 3 == (1 if follow else 0)
@@ -78,9 +75,8 @@ def test_disabled_heartbeat_matches_measured_angle():
 
 @pytest.mark.parametrize('cruise', [False, True])
 def test_disengagement_fade_respects_remaining_permission(car, cruise):
-  cp, sp, cs = car
+  cp, cs = car
   controller = CarController(DBC[CAR.FISKER_OCEAN], cp)
-  controller.FPCP = sp
   controller.secoc_key_verified = True
   controller.secoc_key = bytes(16)
   controller.apply_angle_last = 20
@@ -100,7 +96,7 @@ def test_disengagement_fade_respects_remaining_permission(car, cruise):
 
 
 def test_fault_requires_valid_eps_recovery(car):
-  cp, sp, cs = car
+  cp, cs = car
   parsers = cs.get_can_parsers(cp)
   packer = CANPacker(DBC[CAR.FISKER_OCEAN][Bus.pt])
 
@@ -109,7 +105,7 @@ def test_fault_requires_valid_eps_recovery(car):
       'EPS_AdasLatCtrlSts': state, 'EPS_AdasLatCtrlStsVld': validity, 'EPS_AbortFb': abort})
     for parser in parsers.values():
       parser.update([(0, [frame])])
-    return getattr(cs.update(parsers, None)[0], field)
+    return getattr(cs.update(parsers), field)
 
   assert not update(0, 0, 0)  # startup is not a historical fault
   assert not update(2, 1, 0)
@@ -139,12 +135,11 @@ def test_angle_divergence_override(car):
   # ran ~70 deg past our command -> openpilot kept commanding into a near-full-lock abort=9
   # (permanent LKAS fault). When the measured wheel diverges far from the commanded angle we
   # must yield. Hysteresis: latch at OVERRIDE_DEG, release within RELEASE_DEG.
-  cp, sp, cs = car
+  cp, cs = car
   controller = CarController(DBC[CAR.FISKER_OCEAN], cp)
-  controller.FPCP = sp
   controller.secoc_key_verified = True
   controller.secoc_key = bytes(16)
-  controller.always_on_lateral_enabled = True
+  controller.aol_lateral_session = True
   controller.was_lat_engaged_prev = True
   controller.was_lat_active_prev = True
   controller.engage_delay_remaining = 0
@@ -176,7 +171,7 @@ def test_torque_override_yields_below_eps_threshold(car):
   # The EPS's own intervention bit only trips at ~6.5 Nm. We yield proactively at
   # OVERRIDE_STEER_TORQUE (driver torque reads ~0 hands-off), so an override takes less
   # effort and releases before the EPS fights up to its hard threshold.
-  cp, sp, cs = car
+  cp, cs = car
   parsers = cs.get_can_parsers(cp)
   packer = CANPacker(DBC[CAR.FISKER_OCEAN][Bus.pt])
 
@@ -186,7 +181,7 @@ def test_torque_override_yields_below_eps_threshold(car):
       'EPS_DrvrIntvSteerWhlDetd': detd, 'EPS_DrvrIntvSteerWhlVld': vld})
     for parser in parsers.values():
       parser.update([(0, [frame])])
-    return cs.update(parsers, None)[0] is not None and cs.driver_intervening
+    return cs.update(parsers) is not None and cs.driver_intervening
 
   assert not intervening(OVERRIDE_STEER_TORQUE - 1.0)   # under threshold, EPS bit off -> hold
   assert intervening(OVERRIDE_STEER_TORQUE + 0.5)       # over threshold -> yield (latched)
@@ -203,12 +198,11 @@ def test_torque_override_yields_below_eps_threshold(car):
 def test_standstill_pauses_lateral(car):
   # Below ~1 mph we pause actuation so the wheel doesn't creep/center at a stop: Req follows
   # the measured angle (heartbeat) instead of steering to the model target.
-  cp, sp, cs = car
+  cp, cs = car
   controller = CarController(DBC[CAR.FISKER_OCEAN], cp)
-  controller.FPCP = sp
   controller.secoc_key_verified = True
   controller.secoc_key = bytes(16)
-  controller.always_on_lateral_enabled = True
+  controller.aol_lateral_session = True
   controller.was_lat_engaged_prev = True
   controller.was_lat_active_prev = True
   controller.engage_delay_remaining = 0
@@ -225,12 +219,11 @@ def test_resume_from_pause_holds_without_stopping_stream(car):
   # Coming out of a pause (override release or crossing the standstill speed) within an
   # engaged session eases back in with Req=0 for a hold, but KEEPS transmitting: stopping the
   # stream handed the EPS back to OEM and the re-grab aborted it (AbortFb=8, 2026-11-09).
-  cp, sp, cs = car
+  cp, cs = car
   controller = CarController(DBC[CAR.FISKER_OCEAN], cp)
-  controller.FPCP = sp
   controller.secoc_key_verified = True
   controller.secoc_key = bytes(16)
-  controller.always_on_lateral_enabled = True
+  controller.aol_lateral_session = True
   controller.was_lat_engaged_prev = True
   controller.was_lat_active_prev = False    # lateral was paused last tick
   controller.engage_delay_remaining = 0
@@ -250,12 +243,11 @@ def test_settle_wait_holds_until_wheel_steadies(car):
   # On resume we must not re-grab a wheel that's still self-centering fast, or we fight it
   # (jerk + transient EPS abort + false limit alert). Keep holding while the wheel moves,
   # resume only once it steadies.
-  cp, sp, cs = car
+  cp, cs = car
   controller = CarController(DBC[CAR.FISKER_OCEAN], cp)
-  controller.FPCP = sp
   controller.secoc_key_verified = True
   controller.secoc_key = bytes(16)
-  controller.always_on_lateral_enabled = True
+  controller.aol_lateral_session = True
   controller.was_lat_engaged_prev = True
   controller.was_lat_active_prev = False    # resuming from a pause
   controller.engage_delay_remaining = 0
@@ -282,12 +274,11 @@ def test_override_eps_off_deasserts_then_rearms(car):
   # while we keep asserting Sts=1, until we stop transmitting. So on EPS-Off we must de-assert
   # (send nothing) to let it reset to Available, then re-arm a fresh engage once it's back and
   # the driver has let go — otherwise lateral pauses on the first override and never resumes.
-  cp, sp, cs = car
+  cp, cs = car
   controller = CarController(DBC[CAR.FISKER_OCEAN], cp)
-  controller.FPCP = sp
   controller.secoc_key_verified = True
   controller.secoc_key = bytes(16)
-  controller.always_on_lateral_enabled = True
+  controller.aol_lateral_session = True
   controller.was_lat_engaged_prev = True
   controller.was_lat_active_prev = True
   controller.engage_delay_remaining = 0
@@ -328,12 +319,11 @@ def test_engage_handoff_seeds_from_measured_angle(car):
   # limiter slewed in. Through the engage-delay hold apply_angle_last must track the measured
   # wheel angle so the first transmitted frame is a legal one-step slew from the real wheel
   # position, not from a stale reference.
-  cp, sp, cs = car
+  cp, cs = car
   controller = CarController(DBC[CAR.FISKER_OCEAN], cp)
-  controller.FPCP = sp
   controller.secoc_key_verified = True
   controller.secoc_key = bytes(16)
-  controller.always_on_lateral_enabled = True
+  controller.aol_lateral_session = True
   controller.apply_angle_last = 0.0            # stale straight-ahead reference
   measured = -2.4
   cs.out = structs.CarState(steeringAngleDeg=measured, vEgoRaw=20.0)
@@ -367,12 +357,11 @@ def test_gw_reset_emits_low_counter_candidates(car):
   # full counter still reads the stale high value for a couple of frames. The controller
   # must emit post-reset low-counter candidates (wires 1..WINDOW) for a few ticks so panda
   # has a match when the EPS's counter restarts — otherwise those frames drop and abort=8.
-  cp, sp, cs = car
+  cp, cs = car
   controller = CarController(DBC[CAR.FISKER_OCEAN], cp)
-  controller.FPCP = sp
   controller.secoc_key_verified = True
   controller.secoc_key = bytes(16)
-  controller.always_on_lateral_enabled = True
+  controller.aol_lateral_session = True
   controller.was_lat_engaged_prev = True   # already engaged: past the engage-delay window
   controller.was_lat_active_prev = True
   controller.engage_delay_remaining = 0
@@ -405,12 +394,11 @@ def test_candidates_signed_for_oem_window_during_gw_reset_lag(car):
   # the candidates for OEM's remaining old-window frames must carry OEM's reset flag and be signed
   # with the old reset counter, or panda finds no match and the EPS aborts (AbortFb=8).
   from opendbc.car.fisker.secoc import stamp_secoc
-  cp, sp, cs = car
+  cp, cs = car
   controller = CarController(DBC[CAR.FISKER_OCEAN], cp)
-  controller.FPCP = sp
   controller.secoc_key_verified = True
   controller.secoc_key = key = bytes(range(16))
-  controller.always_on_lateral_enabled = True
+  controller.aol_lateral_session = True
   controller.was_lat_engaged_prev = True
   controller.was_lat_active_prev = True
   controller.engage_delay_remaining = 0
@@ -429,12 +417,11 @@ def test_candidates_signed_for_oem_window_during_gw_reset_lag(car):
 
 
 def _comp_controller(car):
-  cp, sp, cs = car
+  cp, cs = car
   controller = CarController(DBC[CAR.FISKER_OCEAN], cp)
-  controller.FPCP = sp
   controller.secoc_key_verified = True
   controller.secoc_key = bytes(16)
-  controller.always_on_lateral_enabled = True
+  controller.aol_lateral_session = True
   controller.was_lat_engaged_prev = True
   controller.was_lat_active_prev = True
   controller.engage_delay_remaining = 0
