@@ -112,8 +112,17 @@ openpilot 1.0 handles gas/brake differently; the old experiments could cause or 
   fixtures the scratch runner lacks): radard/vehicle_preferences/panda_wake/restart_needs/state_migration suites,
   the settings-row UI path, modeld/controlsd processes. All of that is stage 5's device build.
 
+### Stage 5 — device build and bench: done (drive checks open)
+- Comma moved from sunnypilot to fisker-sp7 (sunnypilot deleted; params incl. SecOC key backed up to
+  /data/params_backup_pre_sp7_20261217). AGNOS 19.9 -> 20.8.3 via the launch updater; first-launch build clean.
+- Panda flashed by pandad with this build's debug H7 image (DEV-261b7d4a-...-DEBUG); Fisker safety + AOL code present.
+- Device tests: 460 + 154 pass (plus subtests), including the params- and raylib-dependent settings suites.
+- Onroad (12/18): BCM_PwrMod 2 = accessory, stays offroad; 4 = Run starts it via CAN ignition as designed.
+  Fingerprint FISKER_OCEAN, SecOC required + key available, safety fisker/2, alternativeExperience 32 (AOL),
+  pcmCruise, no op long, angle steering; panda rxInvalid 0, txBlocked 0, no faults; carState gear/speed/gas valid
+  at highway speed. No process errors in the manager log.
+
 ### Hand-offs
-- Stage 5: build on the device (`build.py` now runs at launch; expect a long first boot), panda firmware with the
-  Fisker safety mode, then rerun the params-dependent suites above. First drive: confirm the AOL behaviour
-  (engage -> brake -> lateral holds; RiBtnSouth on/off with ACC main on; ACC main off ends it), the low-speed
-  smoothing, and that the four Fisker settings appear under Vehicle Settings while parked.
+- Drive checks still open: engaged lateral (AOL engage -> brake -> lateral holds; RiBtnSouth on/off with ACC main
+  on; ACC main off ends it), low-speed smoothing, ICC spoof / ACC blip grace / P-R-N filter behaviour under 7.1.2,
+  and the four Fisker rows under Vehicle Settings while parked.
