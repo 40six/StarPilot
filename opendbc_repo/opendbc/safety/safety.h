@@ -35,6 +35,7 @@
 #include "opendbc/safety/modes/psa.h"
 #include "opendbc/safety/modes/byd.h"
 #include "opendbc/safety/modes/leapmotor.h"
+#include "opendbc/safety/modes/fisker.h"
 #include "opendbc/safety/modes/hyundai_canfd.h"
 
 uint32_t GET_BYTES_LE(const CANPacket_t *msg, int start, int len) {
@@ -370,8 +371,10 @@ int safety_fwd_packet_hook(const CANPacket_t *msg) {
 #if !defined(STM32F4) && (defined(ALLOW_DEBUG) || !defined(STM32H7))
 bool safety_uses_forward_transform(const CANPacket_t *msg) {
 #ifdef ALLOW_DEBUG
-  return (current_safety_mode == SAFETY_HYUNDAI_CANFD) && hyundai_kona_ccnc_feedback &&
-         ((msg->addr == 0xEAU) || (msg->addr == 0x1CFU)) && (msg->bus == 0U);
+  const bool kona = (current_safety_mode == SAFETY_HYUNDAI_CANFD) && hyundai_kona_ccnc_feedback &&
+                    ((msg->addr == 0xEAU) || (msg->addr == 0x1CFU)) && (msg->bus == 0U);
+  const bool fisker = (current_safety_mode == SAFETY_FISKER) && (msg->addr == 0x1D0U) && (msg->bus == 2U);
+  return kona || fisker;
 #else
   (void)msg;
   return false;
@@ -492,6 +495,8 @@ int set_safety_hooks(uint16_t mode, uint16_t param) {
     {SAFETY_PSA, &psa_hooks},
     {SAFETY_BYD, &byd_hooks},
     {SAFETY_LEAPMOTOR, &leapmotor_hooks},
+    // Fisker needs the forward transform (0x1D0 substitution), which only ALLOW_DEBUG firmware runs
+    {SAFETY_FISKER, &fisker_hooks},
     {SAFETY_VOLKSWAGEN_MLB, &volkswagen_mlb_hooks},
     {SAFETY_VOLKSWAGEN_PQ, &volkswagen_pq_hooks},
     {SAFETY_ALLOUTPUT, &alloutput_hooks},
@@ -556,6 +561,12 @@ int set_safety_hooks(uint16_t mode, uint16_t param) {
         continue;
       }
 #endif
+      if ((mode == SAFETY_FISKER) && ((param & ~FISKER_PARAM_SECOC) != 0U)) {
+        current_hooks = &nooutput_hooks;
+        current_safety_mode = SAFETY_NOOUTPUT;
+        current_safety_param = 0;
+        continue;
+      }
       if ((mode == SAFETY_VOLVO) && (param != 0U) && (param != 2U) && (param != 8U)) {
         current_hooks = &nooutput_hooks;
         current_safety_mode = SAFETY_NOOUTPUT;

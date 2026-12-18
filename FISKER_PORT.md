@@ -53,10 +53,28 @@ openpilot 1.0 handles gas/brake differently; the old experiments could cause or 
   relay_audit 9, secoc_mac 4, steering_handover 69, secoc_key 8 (unittest) — all pass. The generic opendbc
   car tests (test_car_interfaces, docs) haven't run yet; they need pytest/hypothesis.
 
-### Hand-offs from stage 1
-- Stage 2: panda `SAFETY_FISKER` must be **41** to match `SafetyModel.fisker`; safety param bit 1 (value 2) is SECOC,
-  value 1 is unused.
+### Stage 2 — panda safety mode: done
+- `opendbc/safety/modes/fisker.h`: `SAFETY_FISKER 41`, lateral + stock ACC. Removed: 0x5A1/0x121 long pool, long
+  limits, 0x121/0x117/0x118 blocking. Kept: 0x5D0 -> 0x1D0 candidate substitution, 0x1C0 relay, 0x52A/0x35B ICC
+  relays, ACC failure-blip grace, steer-baseline resync. LKAS long-press / `lkas_on` moved to stage 3 (AOL).
+- Substitution now uses 7.1.2's forward-transform hooks (`fwd_packet` drops, `fwd_output` replaces) instead of the
+  6.x `fwd_modify` driver patch, so no CAN driver edits. The panda only runs the transform in ALLOW_DEBUG firmware
+  (what the device builds, no `RELEASE` env), so Fisker is registered in the ALLOW_DEBUG section only.
+- Param check: anything but 0 / SECOC (2) falls back to no-output (the retired LONG bit 1 can't be enabled).
+- Fixes vs 6.x: a direct 0x1D0 TX is always rejected (only candidates steer); substitution isn't armed at boot
+  (timestamp 0) and re-init forgets old candidates; the 0x1C0 relay only blocks the ADAS's 0x1C0 for frames
+  panda actually allowed.
+- Ignition from BCM_0x333 PwrMod moved from panda `can_common.h` to `opendbc/safety/ignition.h`.
+- Tests on the comma: `test_fisker.py` 46 pass (incl. release build rejects Fisker); cross-mode TX check both ways
+  (108 other mode classes reject Fisker TX). Kona transform, defaults, rivian, tesla, ford, elm327, ABI suites pass
+  apart from their cross-mode test, which can't import modules needing `openpilot`/`pytest` in the scratch env.
+  MISRA (cppcheck) and the firmware build haven't run yet: stage 5.
+
+### Hand-offs
 - Stage 3: `CarController.aol_lateral_session` is the Always On Lateral hook (6.x: `always_on_lateral_enabled`, set by card.py);
   nothing drives it yet, so lateral currently requires openpilot engagement.
 - Stage 4: `CarController._fisker_flags()` returns 0 (baseline: LKA type, ACC auto speed on, terrain off) until the
   settings are rewired; the 0.4 s low-speed lateral smoothing needs to be re-applied in modeld/controlsd.
+- Stage 3 (panda side): the steering checks already go through `lateral_controls_allowed()`, which the AOL policy
+  overrides. The LKAS long press (MFS_0x514 RiBtnSouth == 2) can use the new `optional_rx` hook rather than an
+  rx_checks entry.
