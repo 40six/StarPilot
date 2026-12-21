@@ -774,8 +774,7 @@ def test_touch_softens_authority(car):
 
 
 def test_icc_spoof_waits_for_a_driving_gear_then_stays_on(car):
-  # Switching the ADAS's ACC setup while it sits initialized in Park latched FACM/AEB/TSR errors (routes
-  # 0000001c/1d/1f): the 0x52A spoof only starts once the car is in a driving gear, and then stays on.
+  # The 0x52A spoof only starts once the car is in a driving gear, and then stays on.
   from opendbc.car.fisker.tests.test_icc_spoof import _icc_signal_defaults
   controller, cs = _comp_controller(car)
   cs.icc_52a_seen = True

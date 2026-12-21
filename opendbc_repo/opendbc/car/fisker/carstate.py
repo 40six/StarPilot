@@ -192,6 +192,10 @@ class CarState(CarStateBase):
     # ICC_0x35B (SVS view requests + BSD/DOW/APA/park-assist settings): every frame since
     # the last update, re-sent to the ADAS module on bus 2 with ICC_0x35B_OVERRIDES applied.
     self.icc_0x35b_frames: list[dict[str, float]] = []
+    # Regen (coasting) level: the VCU's feedback (VCU_0x358, 0 Off / 1 Normal / 2 High / 3 Invalid) and the ICC's
+    # request frames (ICC_0x610) received since the last update, for carcontroller's power-on regen setting.
+    self.regen_level = 3
+    self.icc_0x610_frames: list[dict[str, float]] = []
 
     # EPS_0x1C2 cache for the LatCtrlSts spoof (see EPS_0x1C2_SIGNALS above).
     self.eps_1c2_values: dict[str, float] = {}
@@ -578,6 +582,12 @@ class CarState(CarStateBase):
     # ---- ICC_0x35B frames relayed to the ADAS module by carcontroller ----
     self.icc_0x35b_frames = get_new_frames(cp_pt, "ICC_0x35B")
 
+    # ---- Regen level (feedback + the ICC's request frames, see carcontroller REGEN_STARTUP_*) ----
+    # 3 (Invalid) until the VCU's first frame: the parser's default 0 would read as Off.
+    vcu358_seen = cp_pt.ts_nanos["VCU_0x358"]["VCU_RegenLvlFb"] > 0
+    self.regen_level = int(cp_pt.vl["VCU_0x358"]["VCU_RegenLvlFb"]) if vcu358_seen else 3
+    self.icc_0x610_frames = get_new_frames(cp_pt, "ICC_0x610")
+
     # ---- SecOC sync (GW_Syn_All 0x20) ----
     # Trip counter = 2 bytes BE, Reset counter = 3 bytes BE, MAC = 3 bytes.
     sync = cp_pt.vl["GW_Syn_All"]
@@ -628,6 +638,8 @@ class CarState(CarStateBase):
       # Capacitive hands-on sensor (5 Hz). NaN = optional: a missing or late frame never makes canValid False;
       # carstate does its own freshness check and reports hands_on_known instead.
       ("HOD_0x387", float('nan')),
+      # ICC regen level request (1 Hz + on change). Optional: only the power-on regen setting uses it.
+      ("ICC_0x610", float('nan')),
     ]
     # ADAS-authored messages live on the cam-side bus (bus 2). Panda forwards them
     # onto bus 0 for the cluster, but pandad tags each packet with the src bus it was

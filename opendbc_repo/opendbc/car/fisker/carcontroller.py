@@ -84,6 +84,16 @@ TURN_COMP_MAX_ERROR = 3.0       # deg: ignore transients (turn-in, overrides)
 # Turned off by the "Follow the Driver" vehicle setting (FiskerFlagsSP.FOLLOW_DRIVER_OFF) or by creating this
 # file (read at startup).
 FOLLOW_DRIVER_OFF_FILE: str | None = "/data/fisker_follow_driver_off"
+# Power-on regen level. The VCU comes up in High regen on every power-on, whatever was chosen last. Once per drive,
+# in Park and while the feedback (VCU_0x358) still reads High, openpilot sends a copy of the ICC's regen request
+# (ICC_0x610, bus 0) asking for REGEN_STARTUP_LEVEL, right after each ICC frame, until the feedback follows or
+# REGEN_STARTUP_TRIES copies have gone out. After that it never sends again, so a change on the screen sticks.
+# Test build (2026-12-21): logged to the swaglog; turned off by creating this file (read at startup).
+REGEN_STARTUP_OFF_FILE: str | None = "/data/fisker_regen_startup_off"
+REGEN_STARTUP_LEVEL = 0   # VCU_RegenLvlFb / ICC_RegenLvlReq: 0 Off, 1 Normal, 2 High
+REGEN_STARTUP_TRIES = 3
+REGEN_HIGH = 2
+REGEN_STARTUP_WATCH_FRAMES = 1000   # 10 s of feedback logging after it changes
 FOLLOW_BLEND_S = 1.0   # s to blend from the wheel position back to the model after an override
 # Driver authority ramps over this torque band (0.3..1.2 Nm was too eager, 2026-11-12).
 FOLLOW_TQ_START = 0.6  # Nm: driver authority starts above resting hands
@@ -296,11 +306,48 @@ class CarController(CarControllerBase):
     self._resume_tq_frames = 0
     carlog.info(f"Fisker follow-the-driver override file switch {'on' if self._follow_driver else 'off'}")
 
+    self.regen_startup_active = REGEN_STARTUP_OFF_FILE is None or not os.path.exists(REGEN_STARTUP_OFF_FILE)
+    self.regen_startup_sent = 0
+    self.regen_watch_frames = 0
+    self.regen_watch_level = 3
+    carlog.info(f"Fisker power-on regen setting {'on' if self.regen_startup_active else 'off'}")
+
     # Always On Lateral session, set every cycle by card.py (selfdrive/car/card.py, Fisker block) from the
     # AOL latch and the panda's lateral permission. CC.latActive still gates actual steering; this only
     # keeps the session (Req=0 feed) alive through overrides and stops so the handover doesn't flap.
     self.aol_lateral_session = False
     self.fisker_flags = 0
+
+  def regen_startup_step(self, CS, can_sends) -> None:
+    level = CS.regen_level
+    gear = CS.out.gearShifter
+    if self.regen_watch_frames > 0:
+      # Done: keep logging feedback changes for a while, to see whether the VCU stays put.
+      self.regen_watch_frames -= 1
+      if level != self.regen_watch_level:
+        carlog.warning(f"Fisker power-on regen: feedback changed {self.regen_watch_level} -> {level} afterwards")
+        self.regen_watch_level = level
+      if self.regen_watch_frames == 0:
+        carlog.info(f"Fisker power-on regen: feedback {level} at the end of the watch")
+        self.regen_startup_active = False
+      return
+    if level == 3 or gear == structs.CarState.GearShifter.unknown:
+      return   # VCU feedback or gear not known yet
+    if level == REGEN_STARTUP_LEVEL:
+      carlog.info(f"Fisker power-on regen: feedback {level} after {self.regen_startup_sent} request(s)")
+      self.regen_watch_frames = REGEN_STARTUP_WATCH_FRAMES
+      self.regen_watch_level = level
+    elif self.regen_startup_sent >= REGEN_STARTUP_TRIES:
+      carlog.warning(f"Fisker power-on regen: feedback still {level} after {self.regen_startup_sent} requests, giving up")
+      self.regen_startup_active = False
+    elif level != REGEN_HIGH or gear != structs.CarState.GearShifter.park or not CS.out.standstill:
+      # Not the power-on default, or not parked: leave the driver's choice alone for the rest of the drive.
+      carlog.info(f"Fisker power-on regen: feedback {level}, gear {gear}, not sending")
+      self.regen_startup_active = False
+    elif CS.icc_0x610_frames:
+      can_sends.append(self.fcan.create_icc_regen_req(CS.icc_0x610_frames[-1], REGEN_STARTUP_LEVEL))
+      self.regen_startup_sent += 1
+      carlog.info(f"Fisker power-on regen: request {self.regen_startup_sent} sent (feedback {level})")
 
   @property
   def follow_driver(self) -> bool:
@@ -828,11 +875,10 @@ class CarController(CarControllerBase):
     # controls_allowed-gated — same reason as above).
     #
     # Held back until the car is first shifted into a driving gear, then kept on for the rest of the drive.
-    # Switching the ADAS's ACC setup (Default -> Advanced) while it sat initialized in Park made it latch
-    # FACM/AEB/TSR/TLR/BSM errors until the car was powered down (routes 0000001c/1d/1f: spoof started in
-    # Park, errors 3-16 s later; 0000001b/1e: already in Drive, no errors). Until then the panda forwards the
-    # ICC's own frame (it only blocks it while our copies arrive). Never switched back off mid-drive: that
-    # would change the ADAS's settings under it again.
+    # Added for the FACM/AEB/TSR/TLR errors after start-up in Park (routes 0000001c/1d/1f/20), which turned out
+    # to come from the 0x35B overrides (now removed), not from this spoof. Kept: ACC is only usable in a
+    # driving gear anyway. Until then the panda forwards the ICC's own frame (it only blocks it while our
+    # copies arrive). Never switched back off mid-drive: that would change the ADAS's settings under it again.
     if CS.out.gearShifter in ACC_DRIVING_GEARS:
       self.icc_spoof_started = True
     if self.icc_spoof_started and CS.icc_52a_seen and CS.icc_52a_alive != self.last_spoofed_icc_alive:
@@ -847,6 +893,10 @@ class CarController(CarControllerBase):
                                                         acc_auto_speed=acc_auto_speed,
                                                         terrain_setting=terrain_setting))
       self.last_spoofed_icc_alive = CS.icc_52a_alive
+
+    # ---- Power-on regen level (ICC_0x610 copy to the VCU, see REGEN_STARTUP_LEVEL) ----
+    if self.regen_startup_active:
+      self.regen_startup_step(CS, can_sends)
 
     # ---- HUD ----
     # Forwarding intercept: the OEM ADAS module stays alive on bus 2 and the panda

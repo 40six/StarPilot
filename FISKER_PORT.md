@@ -165,5 +165,19 @@ openpilot 1.0 handles gas/brake differently; the old experiments could cause or 
   ADAS latched FACM/TSR/TLR = Error, ACC Off/Failure, warnings 5/13/11/7, until a full power-down. 0000001b/1e were
   already in Drive when the spoof started and never faulted. Buses clean (no bus-off, radar rates normal).
 - The spoof turns ICC byte 4 from 0x00 (ACCSwt Invalid, FuncTyp Default) into 0x5B (ACC on, Advanced).
-- Fix: the spoof waits for the first driving gear, then stays on for the drive (panda forwards the stock frame
-  until our copies arrive). Drive check pending: start the car, sit in Park >30 s, then drive.
+- First fix (49dce29): the spoof waits for the first driving gear. Wrong cause: older Park starts on 188e539 were
+  clean, and the errors cleared the instant the comma went to passthrough (offroad) or was unplugged.
+- Real cause: the 0x35B overrides carried over from 6.x (BSD, AHBA, lane-change assist, wheel vibration, the
+  park-assist set, and ICC_APAActivation, a momentary "start APA" press held on every frame). Emptied in 040ec90,
+  so the ICC's own 0x35B reaches the ADAS; no errors since. The gear wait on 0x52A stays (harmless).
+
+### Power-on regen level (12/21, test build)
+- The VCU comes up in High regen on every power-on. The request is ICC_0x610 (bus 0, 1 Hz plus a frame on every
+  change, no E2E), byte 6 bits 6..5 = 0 Off / 1 Normal / 2 High; the VCU answers in VCU_0x358 VCU_RegenLvlFb about
+  0.15 s later (35 changes on the screen, 2026-12-21). Sender and VCU are both on the car side of the harness.
+- Once per drive, in Park, standstill, while the feedback reads High: openpilot sends a copy of the ICC's latest
+  frame with the level set to Off, right after an ICC frame, up to 3 times, until the feedback follows. Then it
+  logs feedback changes for 10 s and never sends again that drive. Off switch: create /data/fisker_regen_startup_off.
+- Panda: 0x610 bus 0 allowed only as a copy of the ICC's last frame (captured via optional_rx) with nothing but
+  the regen bits changed, level 0-2, vehicle not moving.
+- Open: whether the setting sticks or the ICC's next 1 Hz frame puts it back to High (swaglog "power-on regen").

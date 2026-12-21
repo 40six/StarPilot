@@ -176,6 +176,74 @@ class TestFiskerIcc0x35B(_FiskerTest):
     self.assertEqual(self.safety.safety_fwd_hook(0, ICC_SETTINGS), 2)
 
 
+class TestFiskerRegenRequest(_FiskerTest):
+  """ICC_0x610: openpilot may send the ICC's own regen request frame back to the VCU with only the regen level
+  (byte 6 bits 6..5) changed, and only while the car is stopped."""
+  ICC = bytes.fromhex("ff2903ff00f8d046")   # the ICC asking for High
+
+  def _icc(self, dat=ICC):
+    self.safety.safety_rx_hook(common.make_msg(0, 0x610, dat=dat))
+
+  def _req(self, level, base=ICC, bus=0):
+    d = bytearray(base)
+    d[6] = (d[6] & ~0x60 & 0xFF) | (level << 5)
+    return self.safety.safety_tx_hook(common.make_msg(bus, 0x610, dat=bytes(d)))
+
+  def _moving(self, moving):
+    d = bytearray(8)
+    d[2] = 1 if moving else 0   # ESP_0x115 front-right wheel speed
+    self.safety.safety_rx_hook(common.make_msg(0, 0x115, dat=bytes(d)))
+
+  def test_needs_an_icc_frame_first(self):
+    self.assertFalse(self._req(0))
+    self._icc()
+    self.assertTrue(self._req(0))
+
+  def test_levels(self):
+    self._icc()
+    for level, ok in ((0, True), (1, True), (2, True), (3, False)):
+      self.assertEqual(self._req(level), ok, level)
+
+  def test_only_regen_bits_may_differ(self):
+    self._icc()
+    for i in range(8):
+      for bit in range(8):
+        if i == 6 and bit in (5, 6):
+          continue
+        d = bytearray(self.ICC)
+        d[i] ^= 1 << bit
+        self.assertFalse(self._req(0, base=bytes(d)), (i, bit))
+
+  def test_follows_the_latest_icc_frame(self):
+    self._icc()
+    newer = bytes.fromhex("ff2903ff00f8b047")
+    self._icc(newer)
+    self.assertFalse(self._req(0))
+    self.assertTrue(self._req(0, base=newer))
+
+  def test_not_while_moving(self):
+    self._icc()
+    self._moving(True)
+    self.assertFalse(self._req(0))
+    self._moving(False)
+    self.assertTrue(self._req(0))
+
+  def test_vehicle_bus_only(self):
+    self._icc()
+    for bus in (1, 2):
+      self.assertFalse(self._req(0, bus=bus))
+
+  def test_reset_on_init(self):
+    self._icc()
+    self.safety.set_safety_hooks(FISKER, SECOC)
+    self.assertFalse(self._req(0))
+
+  def test_icc_frame_still_forwarded(self):
+    self._icc()
+    self.assertTrue(self._req(0))
+    self.assertEqual(self.safety.safety_fwd_hook(0, 0x610), 2)
+
+
 class TestFiskerCruiseState(_FiskerTest):
   """Engagement follows the ADAS ACC state (0x313, bus 2) or, without ACC coded, VCU basic cruise (0x358)."""
   ENGAGED_STATES = {3, 4, 5, 6, 11}

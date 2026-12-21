@@ -186,6 +186,13 @@ class FiskerCAN:
 
   # ---- ICC spoof (bus 2, replaces the OEM ICC 0x52A when engaged) ---------
 
+  def create_icc_regen_req(self, icc_values: dict[str, float], level: int):
+    """ICC_0x610 regen (coasting) level request, sent on the vehicle bus to the VCU: a copy of the ICC's latest
+    frame with only ICC_RegenLvlReq changed (0 Off, 1 Normal, 2 High). Panda only lets through a copy that
+    matches the ICC's last frame outside those two bits, with the car stopped."""
+    assert level in (0, 1, 2)
+    return self.packer.make_can_msg("ICC_0x610", CANBUS.pt, {**icc_values, "ICC_RegenLvlReq": level})
+
   def create_icc_spoof_0x52a(self, icc_values: dict, acc_auto_speed: bool = True,
                              terrain_setting: bool = False, overrides: dict | None = None):
     """Repack ICC_0x52A on the cam-side bus with the ACC settings overridden so the

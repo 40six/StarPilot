@@ -17,6 +17,7 @@
 //   TX  0x1C0  lateral activation      bus 0, plain E2E
 //   TX  0x52A  ICC settings spoof      bus 2 (to the ADAS); enables stock ACC on ADAS 3.1.1
 //   TX  0x35B  ICC SVS/BSD/APA relay   bus 2 (optional)
+//   TX  0x610  regen level request     bus 0 (to the VCU), stopped only, a copy of the ICC's frame
 //   RX  0x115  wheel speeds -> vehicle_moving
 //   RX  0x318  vehicle speed + brake pedal
 //   RX  0x1C2  EPS steering angle
@@ -43,6 +44,24 @@ static bool fisker_icc_0x35b_tx_seen = false;
 static bool fisker_icc_0x35b_relay_active(void) {
   return fisker_icc_0x35b_tx_seen &&
          (safety_get_ts_elapsed(microsecond_timer_get(), fisker_icc_0x35b_tx_last) < FISKER_ICC_RELAY_TIMEOUT_US);
+}
+
+// ICC_0x610 (regen level request to the VCU, 1 Hz + on change, no E2E): openpilot may send a copy of the ICC's
+// latest frame with only the regen level (byte 6 bits 6..5: 0 Off, 1 Normal, 2 High) changed, while the car is
+// stopped. Anything else in the frame must match what the ICC last sent, so nothing but regen can be changed.
+#define FISKER_REGEN_REQ_MASK 0x60U
+static uint8_t fisker_icc_610[8];
+static bool fisker_icc_610_seen = false;
+
+static bool fisker_regen_req_ok(const CANPacket_t *msg) {
+  bool ok = fisker_icc_610_seen && !vehicle_moving && (((msg->data[6] & FISKER_REGEN_REQ_MASK) >> 5) != 3U);
+  for (int i = 0; i < 8; i++) {
+    uint8_t mask = (i == 6) ? (uint8_t)~FISKER_REGEN_REQ_MASK : 0xFFU;
+    if ((msg->data[i] & mask) != (fisker_icc_610[i] & mask)) {
+      ok = false;
+    }
+  }
+  return ok;
 }
 
 // Lateral activation relay: while openpilot sends its own 0x1C0, the ADAS's 0x1C0 is blocked bus 2 -> bus 0
@@ -239,6 +258,11 @@ static bool fisker_tx_hook(const CANPacket_t *msg) {
     }
   }
 
+  // Regen level request (0x610, bus 0): a copy of the ICC's frame with only the regen level changed, car stopped.
+  if ((msg->addr == 0x610U) && !fisker_regen_req_ok(msg)) {
+    tx = false;
+  }
+
   // 0x1D0 is in the TX list only so the relay-malfunction check watches it on bus 0. openpilot steers
   // exclusively through the candidate pool below, so a direct 0x1D0 is never allowed.
   if (msg->addr == 0x1D0U) {
@@ -353,6 +377,7 @@ static safety_config fisker_init(uint16_t param) {
     {0x1C0, 0, 8, .check_relay = true, .disable_static_blocking = true},    // lateral activation
     {0x52A, 2, 8, .check_relay = false},                                    // ICC settings spoof
     {0x35B, 2, 8, .check_relay = false},                                    // ICC SVS/BSD/APA settings
+    {0x610, 0, 8, .check_relay = false},                                    // regen level request (ICC copy)
   };
 
   static RxCheck fisker_rx_checks[] = {
@@ -377,6 +402,7 @@ static safety_config fisker_init(uint16_t param) {
   fisker_icc_0x35b_tx_seen = false;
   fisker_lat_tx_last = 0U;
   fisker_lat_tx_seen = false;
+  fisker_icc_610_seen = false;
 
   // Disarm substitution and forget candidates from before this init.
   fisker_cand_last_rx = 0U;
@@ -404,11 +430,23 @@ static safety_config fisker_init(uint16_t param) {
   return BUILD_SAFETY_CFG(fisker_rx_checks, FISKER_TX_MSGS);
 }
 
+// Messages outside rx_checks: optional, so their absence never affects the safety inputs.
+static void fisker_optional_rx(const CANPacket_t *msg) {
+  fisker_aol_optional_rx(msg);
+  // ICC_0x610: the ICC's regen request, the template a regen copy must match (fisker_regen_req_ok).
+  if ((msg->bus == 0U) && (msg->addr == 0x610U)) {
+    for (int i = 0; i < 8; i++) {
+      fisker_icc_610[i] = msg->data[i];
+    }
+    fisker_icc_610_seen = true;
+  }
+}
+
 const safety_hooks fisker_hooks = {
   .init = fisker_init,
   .rx = fisker_rx_hook,
   .tx = fisker_tx_hook,
-  .optional_rx = fisker_aol_optional_rx,
+  .optional_rx = fisker_optional_rx,
   .fwd = fisker_fwd_hook,
   .fwd_packet = fisker_fwd_packet,
   .fwd_output = fisker_fwd_output,
