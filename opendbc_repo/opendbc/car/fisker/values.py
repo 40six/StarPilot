@@ -157,30 +157,12 @@ assert not (ICC_0x52A_OVERRIDES.keys() & ICC_0x52A_PASSTHROUGH), "ICC_0x52A pass
 # panda forwards the ICC's frame as-is. Once any override is set, openpilot re-sends every ICC
 # frame to the ADAS module (bus 2) with these signals replaced; everything else, including the
 # undocumented bits, passes through unchanged. Raw values; names from the DBC VAL_ tables.
-ICC_0x35B_OVERRIDES: dict[str, int] = {
-  "ICC_EnbLnChgAsst": 1,          # 0=Auto_steer_not_enabled 1=Auto_steer_enabled
-  "ICC_BSDSetting": 1,            # 0=OFF 1=ON_with_Visual 2=ON_with_visual_and_audio
-  #                                 #   3=ON_with_visual_and_audio_and_Steering_Wheel_Vibration
-  # "ICC_BSD_Sensitivity": 0,       # 0=Normal 1=Early 2=Late_or_reduced
-  # "ICC_DOW_Setting": 2,           # 0=OFF 1=ON_with_Visual 2=ON_with_visual_and_audio
-  # "ICC_DCAASetting": 1,           # 0=OFF 1=ON
-  "ICC_AHBA_Setting": 1,          # 0=Off 1=On
-  # "ICC_WarnTypeSetting": 2,       # 0=OFF 1=ON_with_Visual 2=ON_with_visual_and_audio
-  #                                 #   3=ON_with_visual_and_audio_and_Steering_Wheel_Vibration
-  # "ICC_LKA_SettingWrnTyp": 1,     # 0=Audio_Visual_and_Haptic 1=Visual_and_Audio
-  "ICC_SteerWhlVibrSet": 1,       # 0=Off 1=On
-  "ICC_APAActivation": 1,          # 0=Off 1=On
-  "ICC_APA_Setting": 2,           # 0=Coded_off_(not_equipped) 1=Off_(by_user) 2=Enabled
-  "ICC_APAParkInDirSetting": 1,   # 0=Nose-in 1=Back-in
-  "ICC_APAParkOutDirSetting": 1,  # 0=Right 1=Left
-  "ICC_ParkAsstChmAlrt": 1,       # 0=Off 1=On
-  "ICC_WSPPA_Setting": 1,         # 0=No_curb_protection 1=Warning_only 2=Braking_intervention
-  "ICC_RAP_Setting": 1,           # 0=Remote_Automated_Parking_Disabled 1=..._Enabled
-  "ICC_TP_Setting": 1,            # 0=Trained_Parking_Disabled 1=Trained_Parking_Enabled
-  # Also in this frame but momentary user actions, not settings — overriding one holds it
-  # asserted on every frame: ICC_APAParkSelect (slot), ICC_APAActivation (1=On starts APA),
-  # ICC_APAParkOutAct (1=Request starts park-out).
-}
+# Empty on purpose: the ICC's own 0x35B goes to the ADAS untouched. The 6.x fork forced BSD, AHBA, lane-change
+# assist, wheel vibration and the whole park-assist set on here, including ICC_APAActivation (a momentary
+# "start APA" press, so it was held on every frame). Suspected cause of the FACM/TSR/TLR errors and
+# AEB/ACC faults after start-up in Park that cleared once the comma went to passthrough (routes 1c, 1d, 1f, 20).
+# Re-add a setting only one at a time and checked on the car; never the APA/park-assist ones.
+ICC_0x35B_OVERRIDES: dict[str, int] = {}
 
 # Live user interactions with the camera view — always passed through from the ICC's frame.
 ICC_0x35B_PASSTHROUGH = frozenset({
