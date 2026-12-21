@@ -109,8 +109,9 @@ FOLLOW_RESUME_FRAMES = 20 # torque must stay below FOLLOW_RESUME_TQ this long (0
 # itself (route 0000001b). Building the offset over time gives a light push room to turn the wheel without the jump
 # a large instant lead gave.
 FOLLOW_ASSIST_BP = [5., 15., 25., 30.]        # m/s
-FOLLOW_ASSIST_RATE_V = [6.0, 4.0, 2.5, 2.0]   # deg/s of offset growth per Nm above the deadband
-FOLLOW_ASSIST_MAX_V = [2.5, 2.0, 1.0, 0.8]    # deg, offset cap (first drive: ~3-4x the old lead; the old flat 1.5 deg/Nm gave ~3 deg and over-steered)
+FOLLOW_ASSIST_RATE_V = [8.0, 5.0, 2.5, 2.0]   # deg/s of offset growth per Nm above the deadband
+FOLLOW_ASSIST_MAX_V = [3.25, 2.5, 1.0, 0.8]   # deg, offset cap (low speed raised after a "tad heavy" drive, 2026-12-21;
+                                              # the old flat 1.5 deg/Nm lead gave ~3 deg and over-steered)
 FOLLOW_ASSIST_DEADBAND = 0.3                  # Nm (resting hands read ~0.1-0.2 Nm)
 FOLLOW_ASSIST_DECAY_S = 0.2                   # s, offset time constant below the deadband
 

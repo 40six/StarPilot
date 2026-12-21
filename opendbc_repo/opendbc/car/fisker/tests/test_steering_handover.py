@@ -560,10 +560,10 @@ def test_angle_comp_pauses_around_overrides_and_curves(car):
 
 def test_follow_driver_assists_in_push_direction(car):
   # While following, the target sits ahead of the wheel the way the driver pushes; held torque builds the offset
-  # to its speed cap (2 deg at 15 m/s).
+  # to its speed cap (2.5 deg at 15 m/s).
   controller, cs = _comp_controller(car)
   cc = structs.CarControl(latActive=True)
-  for torque, expected in ((-2.2, -6.0 - 2.0), (+2.2, -6.0 + 2.0)):
+  for torque, expected in ((-2.2, -6.0 - 2.5), (+2.2, -6.0 + 2.5)):
     cs.out = structs.CarState(steeringAngleDeg=-6.0, vEgoRaw=15.0, steeringTorque=torque)
     for t in range(200):
       _, frames = controller.update(cc.as_reader(), cs, t * 10_000_000)
@@ -574,8 +574,8 @@ def test_follow_assist_builds_with_held_torque_and_decays_on_release():
   step = ccmod.follow_assist_step
   dt = ccmod.DT_CTRL
   assert step(0.0, 0.25, 15.0) == 0.0 and step(0.0, -0.25, 15.0) == 0.0     # resting hands: nothing builds
-  assert step(0.0, 2.3, 15.0) == pytest.approx(4.0 * 2.0 * dt)              # 4 deg/s per Nm above 0.3 Nm
-  assert step(0.0, -2.3, 15.0) == pytest.approx(-4.0 * 2.0 * dt)            # sign follows the push
+  assert step(0.0, 2.3, 15.0) == pytest.approx(5.0 * 2.0 * dt)              # 5 deg/s per Nm above 0.3 Nm
+  assert step(0.0, -2.3, 15.0) == pytest.approx(-5.0 * 2.0 * dt)            # sign follows the push
   off = 0.0
   for _ in range(100):                                                       # 1 s at 2.3 Nm, highway
     off = step(off, 2.3, 30.0)
@@ -634,7 +634,7 @@ def test_hard_push_releases_and_resumes_mid_turn(car):
   assert r == 1                                        # resumed mid-turn
   assert controller.resume_hold_remaining == 0
   assert controller.follow_blend < 0.1                 # starts from the wheel, blends back
-  assert abs(controller.follow_offset) < 0.1           # no assist offset carried over from the hard push
+  assert abs(controller.follow_offset) < 0.2           # only the ticks since resuming, none carried over (cap ~3 deg)
   assert candidate_wires(frames)
 
 

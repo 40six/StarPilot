@@ -157,4 +157,5 @@ openpilot 1.0 handles gas/brake differently; the old experiments could cause or 
   hands-on during firm steering (~10% of lateral time, median 2.1 Nm), so soften-on-touch has little effect.
 - The fixed lead is replaced by follow_assist_step: offset builds at FOLLOW_ASSIST_RATE_V deg/s per Nm above 0.3 Nm,
   capped by FOLLOW_ASSIST_MAX_V [2.5, 2.0, 1.0, 0.8] deg at [5, 15, 25, 30] m/s, decays with tau 0.2 s below it.
+  First drive: highway OK, low speed "a tad heavy" -> rate [8, 5, 2.5, 2] deg/s/Nm, cap [3.25, 2.5, 1.0, 0.8] deg.
   Replayed on the same drive: ~3-4x the old help. Raise the caps if still heavy, lower them if it over-steers.
