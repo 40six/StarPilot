@@ -150,3 +150,11 @@ openpilot 1.0 handles gas/brake differently; the old experiments could cause or 
   FISKER_ACC_FAIL_GRACE_STANDBY_US); engaged ACC keeps 0.5 s. Panda tests: 60/61 in WSL with full UBSan and on the
   comma with SAFETY_UBSAN_TRAP=1 (comma lacks the UBSan runtime); test_tx_hook_on_wrong_safety_mode needs pytest
   plus openpilot's msgq, so it runs in neither. Drive check pending.
+
+### Torque-driven co-steering assist (12/21)
+- Route 0000001b: pushes needed ~2.2 Nm. Highway: target held at wheel + 0.2 deg (0.1 deg/Nm lead). Town: EPS held
+  until ~2.5 Nm then went Active -> Available by itself (half of low-speed pushes). The capacitive sensor only reads
+  hands-on during firm steering (~10% of lateral time, median 2.1 Nm), so soften-on-touch has little effect.
+- The fixed lead is replaced by follow_assist_step: offset builds at FOLLOW_ASSIST_RATE_V deg/s per Nm above 0.3 Nm,
+  capped by FOLLOW_ASSIST_MAX_V [2.5, 2.0, 1.0, 0.8] deg at [5, 15, 25, 30] m/s, decays with tau 0.2 s below it.
+  Replayed on the same drive: ~3-4x the old help. Raise the caps if still heavy, lower them if it over-steers.

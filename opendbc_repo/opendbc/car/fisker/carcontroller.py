@@ -101,24 +101,28 @@ FOLLOW_RELEASE_TQ = 3.0   # Nm
 FOLLOW_RELEASE_FRAMES = 15  # torque must stay above FOLLOW_RELEASE_TQ this long (0.15 s) to release
 FOLLOW_RESUME_TQ = 1.5    # Nm
 FOLLOW_RESUME_FRAMES = 20 # torque must stay below FOLLOW_RESUME_TQ this long (0.2 s)
-# While following, the target leads the wheel in the direction the driver pushes (deg per Nm of
-# driver torque, capped): just tracking the measured angle made the EPS hold every position until
-# the driver dragged it on, which felt heavy (on-vehicle 2026-11-12). The lead acts like power
-# assist and is self-limiting: as the wheel moves the driver's way, the driver's torque drops.
-# A flat 1.5 deg/Nm with a 5 deg cap over-steered on driver input (on-vehicle 2026-11-12): the
-# lead now shrinks with speed, starts above a deadband (resting hands; column torque also carries
-# some motor reaction), and is capped lower.
-FOLLOW_TORQUE_GAIN_BP = [5., 15., 25., 30.]  # m/s
-FOLLOW_TORQUE_GAIN_V = [0.6, 0.35, 0.15, 0.1]  # deg / Nm above the deadband (cut again 2026-11-12: still too much lead)
-FOLLOW_TORQUE_DEADBAND = 0.2                 # Nm (was 0.5: the lead kicked in with a jump)
-FOLLOW_LEAD_MAX = 3.0                        # deg
+# Torque-driven assist (2026-12-21). While following, the target sits an offset ahead of the wheel in the direction
+# the driver pushes; the offset builds up while torque is held above the deadband (deg/s per Nm, by speed) up to a
+# speed-scaled cap, and decays quickly once the driver eases below it, so the wheel stops when they stop pushing.
+# Replaces a fixed lead (deg per Nm) that was cut to 0.1 deg/Nm at highway speed after over-steering (2026-11-12):
+# drivers then had to drag a held wheel at ~2.2 Nm, and around town the EPS held until ~2.5 Nm and then quit by
+# itself (route 0000001b). Building the offset over time gives a light push room to turn the wheel without the jump
+# a large instant lead gave.
+FOLLOW_ASSIST_BP = [5., 15., 25., 30.]        # m/s
+FOLLOW_ASSIST_RATE_V = [6.0, 4.0, 2.5, 2.0]   # deg/s of offset growth per Nm above the deadband
+FOLLOW_ASSIST_MAX_V = [2.5, 2.0, 1.0, 0.8]    # deg, offset cap (first drive: ~3-4x the old lead; the old flat 1.5 deg/Nm gave ~3 deg and over-steered)
+FOLLOW_ASSIST_DEADBAND = 0.3                  # Nm (resting hands read ~0.1-0.2 Nm)
+FOLLOW_ASSIST_DECAY_S = 0.2                   # s, offset time constant below the deadband
 
 
-def follow_lead(torque: float, speed: float) -> float:
-  """Target lead (deg, + = left) for driver torque (Nm, + = left) while following the driver."""
-  excess = max(abs(torque) - FOLLOW_TORQUE_DEADBAND, 0.0)
-  lead = excess * float(np.interp(speed, FOLLOW_TORQUE_GAIN_BP, FOLLOW_TORQUE_GAIN_V))
-  return math.copysign(min(lead, FOLLOW_LEAD_MAX), torque)
+def follow_assist_step(offset: float, torque: float, speed: float, dt: float = DT_CTRL) -> float:
+  """Next assist offset (deg, + = left) for driver torque (Nm, + = left)."""
+  excess = abs(torque) - FOLLOW_ASSIST_DEADBAND
+  if excess <= 0.0:
+    return offset * math.exp(-dt / FOLLOW_ASSIST_DECAY_S)
+  cap = float(np.interp(speed, FOLLOW_ASSIST_BP, FOLLOW_ASSIST_MAX_V))
+  rate = float(np.interp(speed, FOLLOW_ASSIST_BP, FOLLOW_ASSIST_RATE_V))
+  return float(np.clip(offset + math.copysign(rate * excess * dt, torque), -cap, cap))
 
 
 def follow_driver_enabled(off_file: str | None) -> bool:
@@ -282,6 +286,7 @@ class CarController(CarControllerBase):
 
     self._follow_driver = follow_driver_enabled(FOLLOW_DRIVER_OFF_FILE)
     self.follow_blend = 1.0       # 0 = target at the wheel (driver overriding) .. 1 = model target
+    self.follow_offset = 0.0      # torque-driven assist offset ahead of the wheel (deg), see follow_assist_step
     self.hard_override = False    # follow mode: driver pushing hard -> request released (see FOLLOW_RELEASE_TQ)
     self._release_tq_frames = 0
     self._hard_override_prev = False
@@ -518,10 +523,14 @@ class CarController(CarControllerBase):
       authority = 0.0
     self.follow_blend = min(1.0 - authority, self.follow_blend + DT_CTRL / FOLLOW_BLEND_S)
     meas_angle = CS.out.steeringAngleDeg
-    if self.follow_blend < 1.0:
-      # steeringTorque and steeringAngleDeg share a sign (+ = CCW / left), so this leads the wheel
+    if self.follow_blend < 1.0 and lat_active:
+      # Only built while steering is active: a hard-push release must not resume with a full offset.
+      # steeringTorque and steeringAngleDeg share a sign (+ = CCW / left), so the offset leads the wheel
       # the way the driver is turning it.
-      meas_angle += follow_lead(CS.out.steeringTorque, CS.out.vEgoRaw)
+      self.follow_offset = follow_assist_step(self.follow_offset, CS.out.steeringTorque, CS.out.vEgoRaw)
+    else:
+      self.follow_offset = 0.0
+    meas_angle += self.follow_offset
     target_angle = meas_angle + self.follow_blend * (desired_angle_deg + angle_comp - meas_angle)
     # Rate limiting through the handover (see apply_fisker_steer_angle_limits): on a
     # driver override or in the post-disengage fade, Req drops to 0 but 0x1D0 keeps

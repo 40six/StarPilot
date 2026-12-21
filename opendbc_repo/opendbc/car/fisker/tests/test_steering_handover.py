@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 
 from opendbc.can import CANPacker
@@ -514,7 +515,8 @@ def test_follow_driver_keeps_request_and_tracks_wheel(car):
     assert (messages[0x1C0][3] >> 6) & 3 == 1, t        # still requesting
     assert candidate_wires(frames), t                    # still transmitting
   assert controller.follow_blend == 0.0
-  assert candidate_angle(frames) == pytest.approx(-6.0 + ccmod.follow_lead(-2.2, 25.0), abs=0.2)   # at the wheel + lead
+  cap = float(np.interp(25.0, ccmod.FOLLOW_ASSIST_BP, ccmod.FOLLOW_ASSIST_MAX_V))
+  assert candidate_angle(frames) == pytest.approx(-6.0 - cap, abs=0.2)   # at the wheel + the full assist offset
 
   cs.out = structs.CarState(steeringAngleDeg=-6.0, vEgoRaw=25.0)   # driver relaxes
   for t in range(50):
@@ -556,26 +558,39 @@ def test_angle_comp_pauses_around_overrides_and_curves(car):
   assert controller.angle_comp == 0.0
 
 
-def test_follow_driver_leads_in_push_direction(car):
-  # While following, the target leads the wheel the way the driver pushes (power-assist feel):
-  # torque above the deadband x the speed-scaled gain (0.35 deg/Nm at 15 m/s).
+def test_follow_driver_assists_in_push_direction(car):
+  # While following, the target sits ahead of the wheel the way the driver pushes; held torque builds the offset
+  # to its speed cap (2 deg at 15 m/s).
   controller, cs = _comp_controller(car)
   cc = structs.CarControl(latActive=True)
-  for torque, expected in ((-2.2, -6.0 - 2.0 * 0.35), (+2.2, -6.0 + 2.0 * 0.35)):
+  for torque, expected in ((-2.2, -6.0 - 2.0), (+2.2, -6.0 + 2.0)):
     cs.out = structs.CarState(steeringAngleDeg=-6.0, vEgoRaw=15.0, steeringTorque=torque)
     for t in range(200):
       _, frames = controller.update(cc.as_reader(), cs, t * 10_000_000)
     assert candidate_angle(frames) == pytest.approx(expected, abs=0.2), torque
 
 
-def test_follow_lead_deadband_speed_scaling_and_cap():
-  lead = ccmod.follow_lead
-  assert lead(0.15, 15.0) == 0.0 and lead(-0.15, 15.0) == 0.0        # below the deadband: no lead
-  assert lead(2.0, 5.0) == pytest.approx(1.8 * 0.6)                    # low speed: 0.6 deg/Nm
-  assert lead(2.0, 30.0) == pytest.approx(1.8 * 0.1)                   # highway: 0.1 deg/Nm
-  assert lead(-2.0, 30.0) == pytest.approx(-1.8 * 0.1)                 # sign follows the push
-  assert lead(8.0, 5.0) == ccmod.FOLLOW_LEAD_MAX                       # capped
-  assert abs(lead(2.0, 30.0)) < abs(lead(2.0, 15.0)) < abs(lead(2.0, 5.0))
+def test_follow_assist_builds_with_held_torque_and_decays_on_release():
+  step = ccmod.follow_assist_step
+  dt = ccmod.DT_CTRL
+  assert step(0.0, 0.25, 15.0) == 0.0 and step(0.0, -0.25, 15.0) == 0.0     # resting hands: nothing builds
+  assert step(0.0, 2.3, 15.0) == pytest.approx(4.0 * 2.0 * dt)              # 4 deg/s per Nm above 0.3 Nm
+  assert step(0.0, -2.3, 15.0) == pytest.approx(-4.0 * 2.0 * dt)            # sign follows the push
+  off = 0.0
+  for _ in range(100):                                                       # 1 s at 2.3 Nm, highway
+    off = step(off, 2.3, 30.0)
+  assert off == pytest.approx(0.8)                                           # capped
+  slow = 0.0
+  for _ in range(10):
+    slow = step(slow, 2.3, 5.0)
+  fast = 0.0
+  for _ in range(10):
+    fast = step(fast, 2.3, 30.0)
+  assert slow > fast > 0.0                                                   # builds faster at low speed
+  for _ in range(50):                                                        # 0.5 s after easing off
+    off = step(off, 0.1, 30.0)
+  assert abs(off) < 0.1
+  assert step(1.0, -2.3, 15.0) < 1.0                                         # pushing back unwinds it
 
 
 def test_driver_authority_is_continuous_and_immediate(car):
@@ -619,6 +634,7 @@ def test_hard_push_releases_and_resumes_mid_turn(car):
   assert r == 1                                        # resumed mid-turn
   assert controller.resume_hold_remaining == 0
   assert controller.follow_blend < 0.1                 # starts from the wheel, blends back
+  assert abs(controller.follow_offset) < 0.1           # no assist offset carried over from the hard push
   assert candidate_wires(frames)
 
 
