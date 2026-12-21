@@ -142,3 +142,11 @@ openpilot 1.0 handles gas/brake differently; the old experiments could cause or 
   never faults CAN): with hands on, follow-mode authority starts at 0.25 Nm instead of 0.6 Nm (soften on touch).
   The hard-push release is now 3.0 Nm held for 0.15 s (was 2.5 Nm instant; bumps released steering), and torque
   never releases while the sensor reports hands off. Drive check pending.
+
+### ADAS ACC_fault at highway speed (12/21)
+- Route 0000001b seg 7: ADAS_Sts_ACC_ICC went 10 for 2.34 s at 31 m/s with WarnTxtReq 7 (ACC_fault); no precursor on
+  any bus, 0x52A spoof matched the ICC's 5 Hz frames. Also seen at 26-33 m/s on the 6.x fork (routes 170, 174).
+- 2c9985f: with ACC in Standby the failure grace is 3 s (carstate ACC_FAULT_FRAMES_STANDBY, panda
+  FISKER_ACC_FAIL_GRACE_STANDBY_US); engaged ACC keeps 0.5 s. Panda tests: 60/61 in WSL with full UBSan and on the
+  comma with SAFETY_UBSAN_TRAP=1 (comma lacks the UBSan runtime); test_tx_hook_on_wrong_safety_mode needs pytest
+  plus openpilot's msgq, so it runs in neither. Drive check pending.
