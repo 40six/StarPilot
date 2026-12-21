@@ -92,11 +92,19 @@ def test_sends_off_after_the_icc_frame_then_stops(controller):
   assert not cc.regen_startup_active
 
 
-def test_gives_up_after_the_tries(controller):
+def test_burst_at_10hz_then_gives_up(controller):
   cc, cs = controller
-  sent = sum(len(_tick(cc, cs, 2, icc_frame=True)) for _ in range(10))
-  assert sent == ccmod.REGEN_STARTUP_TRIES
+  ticks = [i for i in range(400) if _tick(cc, cs, 2, icc_frame=(i % 100 == 0))]   # ICC frame at 1 Hz
+  assert len(ticks) == ccmod.REGEN_STARTUP_TRIES == 20
+  assert all(b - a == ccmod.REGEN_STARTUP_INTERVAL for a, b in zip(ticks, ticks[1:], strict=False))
   assert not cc.regen_startup_active
+
+
+def test_burst_stops_when_the_feedback_follows(controller):
+  cc, cs = controller
+  sent = sum(len(_tick(cc, cs, 2, icc_frame=(i == 0))) for i in range(45))
+  assert sent == 5
+  assert all(_tick(cc, cs, 0 if i < 5 else 2) == [] for i in range(200))
 
 
 @pytest.mark.parametrize("level,gear,standstill", [(1, GS.park, True), (0, GS.park, True), (2, GS.drive, True),

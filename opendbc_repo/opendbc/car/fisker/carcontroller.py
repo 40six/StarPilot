@@ -85,13 +85,16 @@ TURN_COMP_MAX_ERROR = 3.0       # deg: ignore transients (turn-in, overrides)
 # file (read at startup).
 FOLLOW_DRIVER_OFF_FILE: str | None = "/data/fisker_follow_driver_off"
 # Power-on regen level. The VCU comes up in High regen on every power-on, whatever was chosen last. Once per drive,
-# in Park and while the feedback (VCU_0x358) still reads High, openpilot sends a copy of the ICC's regen request
-# (ICC_0x610, bus 0) asking for REGEN_STARTUP_LEVEL, right after each ICC frame, until the feedback follows or
-# REGEN_STARTUP_TRIES copies have gone out. After that it never sends again, so a change on the screen sticks.
+# in Park and while the feedback (VCU_0x358) still reads High, openpilot sends copies of the ICC's latest regen
+# request (ICC_0x610, bus 0) asking for REGEN_STARTUP_LEVEL, every REGEN_STARTUP_INTERVAL ticks, until the feedback
+# follows or REGEN_STARTUP_TRIES copies have gone out. After that it never sends again, so a change on the screen
+# sticks. Single copies after each 1 Hz ICC frame were ignored outright (route 0000002b: no feedback blip), so this
+# test sends a 2 s burst at 10 Hz in case the VCU wants the value held over several frames.
 # Test build (2026-12-21): logged to the swaglog; turned off by creating this file (read at startup).
 REGEN_STARTUP_OFF_FILE: str | None = "/data/fisker_regen_startup_off"
 REGEN_STARTUP_LEVEL = 0   # VCU_RegenLvlFb / ICC_RegenLvlReq: 0 Off, 1 Normal, 2 High
-REGEN_STARTUP_TRIES = 3
+REGEN_STARTUP_TRIES = 20
+REGEN_STARTUP_INTERVAL = 10   # ticks (100 Hz): 10 Hz
 REGEN_HIGH = 2
 REGEN_STARTUP_WATCH_FRAMES = 1000   # 10 s of feedback logging after it changes
 FOLLOW_BLEND_S = 1.0   # s to blend from the wheel position back to the model after an override
@@ -308,6 +311,8 @@ class CarController(CarControllerBase):
 
     self.regen_startup_active = REGEN_STARTUP_OFF_FILE is None or not os.path.exists(REGEN_STARTUP_OFF_FILE)
     self.regen_startup_sent = 0
+    self.regen_icc_frame: dict[str, float] | None = None   # latest ICC_0x610, the template for our copies
+    self.regen_next_tick = 0
     self.regen_watch_frames = 0
     self.regen_watch_level = 3
     carlog.info(f"Fisker power-on regen setting {'on' if self.regen_startup_active else 'off'}")
@@ -320,6 +325,8 @@ class CarController(CarControllerBase):
 
   def regen_startup_step(self, CS, can_sends) -> None:
     level = CS.regen_level
+    if CS.icc_0x610_frames:
+      self.regen_icc_frame = CS.icc_0x610_frames[-1]
     gear = CS.out.gearShifter
     if self.regen_watch_frames > 0:
       # Done: keep logging feedback changes for a while, to see whether the VCU stays put.
@@ -344,10 +351,12 @@ class CarController(CarControllerBase):
       # Not the power-on default, or not parked: leave the driver's choice alone for the rest of the drive.
       carlog.info(f"Fisker power-on regen: feedback {level}, gear {gear}, not sending")
       self.regen_startup_active = False
-    elif CS.icc_0x610_frames:
-      can_sends.append(self.fcan.create_icc_regen_req(CS.icc_0x610_frames[-1], REGEN_STARTUP_LEVEL))
+    elif self.regen_icc_frame is not None and self.frame >= self.regen_next_tick:
+      can_sends.append(self.fcan.create_icc_regen_req(self.regen_icc_frame, REGEN_STARTUP_LEVEL))
       self.regen_startup_sent += 1
-      carlog.info(f"Fisker power-on regen: request {self.regen_startup_sent} sent (feedback {level})")
+      self.regen_next_tick = self.frame + REGEN_STARTUP_INTERVAL
+      if self.regen_startup_sent in (1, REGEN_STARTUP_TRIES):
+        carlog.info(f"Fisker power-on regen: request {self.regen_startup_sent} sent (feedback {level})")
 
   @property
   def follow_driver(self) -> bool:
