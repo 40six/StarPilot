@@ -159,3 +159,11 @@ openpilot 1.0 handles gas/brake differently; the old experiments could cause or 
   capped by FOLLOW_ASSIST_MAX_V [2.5, 2.0, 1.0, 0.8] deg at [5, 15, 25, 30] m/s, decays with tau 0.2 s below it.
   First drive: highway OK, low speed "a tad heavy" -> rate [8, 5, 2.5, 2] deg/s/Nm, cap [3.25, 2.5, 1.0, 0.8] deg.
   Replayed on the same drive: ~3-4x the old help. Raise the caps if still heavy, lower them if it over-steers.
+
+### ADAS feature errors after start-up in Park (12/21)
+- Routes 0000001c/1d/1f: 3-16 s after the 0x52A ICC spoof started (~9.5 s after power-up, car still in Park) the
+  ADAS latched FACM/TSR/TLR = Error, ACC Off/Failure, warnings 5/13/11/7, until a full power-down. 0000001b/1e were
+  already in Drive when the spoof started and never faulted. Buses clean (no bus-off, radar rates normal).
+- The spoof turns ICC byte 4 from 0x00 (ACCSwt Invalid, FuncTyp Default) into 0x5B (ACC on, Advanced).
+- Fix: the spoof waits for the first driving gear, then stays on for the drive (panda forwards the stock frame
+  until our copies arrive). Drive check pending: start the car, sit in Park >30 s, then drive.

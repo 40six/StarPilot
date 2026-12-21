@@ -771,3 +771,28 @@ def test_touch_softens_authority(car):
     controller.update(cc.as_reader(), cs, 0)
     assert (controller.follow_blend < 0.99) == softened, (on, torque)
   assert not controller.hard_override
+
+
+def test_icc_spoof_waits_for_a_driving_gear_then_stays_on(car):
+  # Switching the ADAS's ACC setup while it sits initialized in Park latched FACM/AEB/TSR errors (routes
+  # 0000001c/1d/1f): the 0x52A spoof only starts once the car is in a driving gear, and then stays on.
+  from opendbc.car.fisker.tests.test_icc_spoof import _icc_signal_defaults
+  controller, cs = _comp_controller(car)
+  cs.icc_52a_seen = True
+  cs.icc_52a_values = _icc_signal_defaults()
+  cc = structs.CarControl()
+  GS = structs.CarState.GearShifter
+  alive = [0]
+
+  def spoofed(gear):
+    alive[0] = (alive[0] + 1) % 15
+    cs.icc_52a_alive = alive[0]
+    cs.out = structs.CarState(gearShifter=gear)
+    _, frames = controller.update(cc.as_reader(), cs, 0)
+    return any(a == 0x52A for a, _, _ in frames)
+
+  assert not any(spoofed(GS.park) for _ in range(20))         # parked after start-up: stock frame flows
+  assert not spoofed(GS.neutral)
+  assert spoofed(GS.drive)                                     # first driving gear: spoof starts
+  assert all(spoofed(g) for g in (GS.park, GS.reverse, GS.neutral, GS.drive))   # never switched back off
+

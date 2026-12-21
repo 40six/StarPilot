@@ -9,6 +9,7 @@ from opendbc.car.carlog import carlog
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.lateral import apply_std_steer_angle_limits
 
+from opendbc.car.fisker.carstate import ACC_DRIVING_GEARS
 from opendbc.car.fisker.fiskercan import FiskerCAN
 from opendbc.car.fisker.secoc import stamp_secoc, sync_mac
 from opendbc.car.fisker.values import (ANGLE_OVERRIDE_DEG, ANGLE_OVERRIDE_RELEASE_DEG,
@@ -243,6 +244,7 @@ class CarController(CarControllerBase):
     # would emit ~10 duplicates per OEM tick — the receiver's E2E monotonic-counter
     # validator would flag those as replays and reject them.
     self.last_spoofed_icc_alive = -1
+    self.icc_spoof_started = False   # latched once a driving gear is seen (see the 0x52A spoof below)
     # EPS_0x1C2 spoof: same cadence rule (one spoof per real OEM tick, ~50 Hz).
     self.last_spoofed_eps_1c2_alive = -1
 
@@ -824,7 +826,16 @@ class CarController(CarControllerBase):
     # Panda's fisker_fwd_hook blocks the OEM's bus-0 -> bus-2 forwarding of 0x52A
     # whenever openpilot has recently emitted its own copy (time-gated, not
     # controls_allowed-gated — same reason as above).
-    if CS.icc_52a_seen and CS.icc_52a_alive != self.last_spoofed_icc_alive:
+    #
+    # Held back until the car is first shifted into a driving gear, then kept on for the rest of the drive.
+    # Switching the ADAS's ACC setup (Default -> Advanced) while it sat initialized in Park made it latch
+    # FACM/AEB/TSR/TLR/BSM errors until the car was powered down (routes 0000001c/1d/1f: spoof started in
+    # Park, errors 3-16 s later; 0000001b/1e: already in Drive, no errors). Until then the panda forwards the
+    # ICC's own frame (it only blocks it while our copies arrive). Never switched back off mid-drive: that
+    # would change the ADAS's settings under it again.
+    if CS.out.gearShifter in ACC_DRIVING_GEARS:
+      self.icc_spoof_started = True
+    if self.icc_spoof_started and CS.icc_52a_seen and CS.icc_52a_alive != self.last_spoofed_icc_alive:
       # Honour the Fisker settings (FiskerFlagsSP; baseline until rewired in stage 4):
       #   FiskerACCAutoSpeed → ACC_AUTO_SPEED_OFF flag → clears byte-4 bit 35
       #   FiskerACCTerrain   → ACC_TERRAIN_ON flag    → sets byte-6 bit 0
