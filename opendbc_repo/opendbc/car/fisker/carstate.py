@@ -30,6 +30,10 @@ GEAR_MAP = {
 # ADAS_Sts_ACC_ICC 9/10 must hold this long (carstate runs at 100 Hz) in a driving gear before
 # it counts as a cruise fault. ADAS 3.1.1 blips 10 for 1-2 frames on every ACC deactivation.
 ACC_FAULT_FRAMES = 50
+# With ACC not engaged (Standby, lateral only), a failure is held this long instead. ADAS 3.1.1 also raises its own
+# "ACC_fault" for ~2.3 s at highway speed (route 0000001b seg 7, also on the 6.x fork), which ended Always On
+# Lateral although steering doesn't use ACC. Panda matches this (FISKER_ACC_FAIL_GRACE_STANDBY_US).
+ACC_FAULT_FRAMES_STANDBY = 300
 # ADAS 3.1.1 reports ACC failure whenever ACC isn't possible, which includes every gear but these.
 ACC_DRIVING_GEARS = (GearShifter.drive, GearShifter.eco, GearShifter.sport)
 
@@ -222,6 +226,7 @@ class CarState(CarStateBase):
     # Consecutive frames of ADAS ACC failure in a driving gear (see ACC_FAULT_FRAMES).
     self._acc_fault_frames = 0
     self._acc_was_available = False   # ADAS ACC available last frame (a failure blip must follow it)
+    self._acc_fail_limit = ACC_FAULT_FRAMES   # grace for the current failure: longer if ACC wasn't engaged
 
     # Button state edge detection
     self._prev_button_state = dict.fromkeys(BUTTON_SIGNAL_TO_TYPE, 0)
@@ -465,7 +470,10 @@ class CarState(CarStateBase):
     # handover. Panda keeps acc_main_on through the same blip (FISKER_ACC_FAIL_GRACE_US).
     acc_failing = cc_state in (9, 10) and ret.gearShifter in ACC_DRIVING_GEARS
     self._acc_fault_frames = self._acc_fault_frames + 1 if acc_failing else 0
-    acc_fail_blip = acc_failing and self._acc_fault_frames < ACC_FAULT_FRAMES and self._acc_was_available
+    if not acc_failing:
+      # Decided from the last non-failing state: engaged ACC keeps the short grace.
+      self._acc_fail_limit = ACC_FAULT_FRAMES if adas_enabled else ACC_FAULT_FRAMES_STANDBY
+    acc_fail_blip = acc_failing and self._acc_fault_frames < self._acc_fail_limit and self._acc_was_available
     adas_available = cc_state not in (0, 1, 9, 10) or acc_fail_blip
     self._acc_was_available = adas_available
     vcu_enabled = vcu_cc_state in (3, 4)
@@ -508,7 +516,7 @@ class CarState(CarStateBase):
     # ACC deactivation before settling back to Standby. Neither is a real fault, so the ADAS
     # state only counts in a driving gear once it has held for ACC_FAULT_FRAMES.
     # (_acc_fault_frames is counted in the cruise-state section above.)
-    ret.accFaulted = (self._acc_fault_frames >= ACC_FAULT_FRAMES or vcu_cc_state in (9, 10) or
+    ret.accFaulted = (self._acc_fault_frames >= self._acc_fail_limit or vcu_cc_state in (9, 10) or
                       bool(cp_pt.vl["ESP_0x114"]["ESP_FltIndcn_AEB"]))
 
     # ---- OEM ADAS lateral counters (bus 2, for takeover alignment) --------

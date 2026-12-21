@@ -126,10 +126,14 @@ static bool fisker_cc_available(int cc_state) {
 
 // ADAS 3.1.1 passes through Failure (9/10) for 20-160 ms on every ACC deactivation before settling at
 // Standby. A failure reached straight from an available state keeps ACC main on for this long (matches
-// carstate's ACC_FAULT_FRAMES); Off/Init still drop it immediately.
+// carstate's ACC_FAULT_FRAMES); Off/Init still drop it immediately. With ACC not engaged (Standby, lateral only)
+// the grace is longer: the ADAS also raises its own ~2.3 s "ACC_fault" at highway speed, which ended Always On
+// Lateral although steering doesn't use ACC (matches carstate's ACC_FAULT_FRAMES_STANDBY).
 #define FISKER_ACC_FAIL_GRACE_US 500000U
+#define FISKER_ACC_FAIL_GRACE_STANDBY_US 3000000U
 static uint32_t fisker_acc_avail_ts = 0U;
 static bool fisker_acc_avail_seen = false;
+static bool fisker_acc_avail_engaged = false;   // ACC engaged at the last available frame
 
 static void fisker_update_cruise(void) {
   const bool was_allowed = controls_allowed;
@@ -141,13 +145,15 @@ static void fisker_update_cruise(void) {
   if (available) {
     fisker_acc_avail_ts = now;
     fisker_acc_avail_seen = true;
+    fisker_acc_avail_engaged = fisker_cc_engaged(fisker_adas_cc_state, true) || fisker_cc_engaged(fisker_vcu_cc_state, false);
   } else if (!adas_failing) {
     fisker_acc_avail_seen = false;
   } else {
     // failing: keep the last available timestamp for the grace window
   }
+  const uint32_t grace_us = fisker_acc_avail_engaged ? FISKER_ACC_FAIL_GRACE_US : FISKER_ACC_FAIL_GRACE_STANDBY_US;
   bool fail_grace = adas_failing && fisker_acc_avail_seen &&
-                    (safety_get_ts_elapsed(now, fisker_acc_avail_ts) < FISKER_ACC_FAIL_GRACE_US);
+                    (safety_get_ts_elapsed(now, fisker_acc_avail_ts) < grace_us);
   acc_main_on = available || fail_grace;
   fisker_aol_cruise(was_allowed);
 }
@@ -362,6 +368,7 @@ static safety_config fisker_init(uint16_t param) {
   fisker_vcu_cc_state = 0;
   fisker_acc_avail_ts = 0U;
   fisker_acc_avail_seen = false;
+  fisker_acc_avail_engaged = false;
 
   // openpilot is already sending 0x52A when the mode starts, so open the window now: the ICC's first
   // frame can't race the spoof.

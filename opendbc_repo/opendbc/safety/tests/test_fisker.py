@@ -14,6 +14,7 @@ ICC_TIMEOUT_US = 500_000
 LAT_TIMEOUT_US = 60_000
 CAND_US = 60_000          # FISKER_CAND_FRESH_US / FISKER_CAND_ARM_US
 ACC_FAIL_GRACE_US = 500_000
+ACC_FAIL_GRACE_STANDBY_US = 3_000_000
 
 
 def _state_msg(addr, bus, state):
@@ -253,6 +254,29 @@ class TestFiskerCruiseState(_FiskerTest):
     self._acc(3)
     self._acc(10)
     self.assertTrue(self.safety.get_acc_main_on())
+    self.safety.set_timer(1_000_000 + ACC_FAIL_GRACE_US)
+    self._acc(10)
+    self.assertFalse(self.safety.get_acc_main_on())
+
+  def test_standby_failure_gets_the_long_grace(self):
+    # Lateral only (ACC Standby): the ADAS's ~2.3 s highway ACC_fault keeps ACC main for up to 3 s.
+    self.safety.set_timer(1_000_000)
+    self._acc(2)
+    self._acc(10)
+    self.safety.set_timer(1_000_000 + 2_300_000)
+    self._acc(10)
+    self.assertTrue(self.safety.get_acc_main_on())
+    self.safety.set_timer(1_000_000 + ACC_FAIL_GRACE_STANDBY_US - 1)
+    self._acc(10)
+    self.assertTrue(self.safety.get_acc_main_on())
+    self.safety.set_timer(1_000_000 + ACC_FAIL_GRACE_STANDBY_US)
+    self._acc(10)
+    self.assertFalse(self.safety.get_acc_main_on())
+
+  def test_engaged_failure_keeps_the_short_grace(self):
+    self.safety.set_timer(1_000_000)
+    self._acc(3)
+    self._acc(10)
     self.safety.set_timer(1_000_000 + ACC_FAIL_GRACE_US)
     self._acc(10)
     self.assertFalse(self.safety.get_acc_main_on())

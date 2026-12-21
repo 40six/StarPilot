@@ -8,7 +8,7 @@ import pytest
 from opendbc.can import CANPacker
 from opendbc.car import Bus
 from opendbc.car.common.conversions import Conversions as CV
-from opendbc.car.fisker.carstate import ACC_FAULT_FRAMES, CarState
+from opendbc.car.fisker.carstate import ACC_FAULT_FRAMES, ACC_FAULT_FRAMES_STANDBY, CarState
 from opendbc.car.fisker.interface import CarInterface
 from opendbc.car.fisker.values import CANBUS, CAR, DBC
 
@@ -142,6 +142,19 @@ def test_persistent_failure_and_off_are_not_available():
   assert all(out[:ACC_FAULT_FRAMES]) and not any(out[ACC_FAULT_FRAMES + 1:])
   assert _available_sequence([0, 10, 10]) == [False, False, False]        # failure after Off: not a blip
   assert _available_sequence([3, 10, 10], gear=1) == [True, False, False]  # Park: ACC unavailable
+
+
+def test_standby_failure_gets_the_long_grace():
+  # ACC in Standby (lateral only): an ADAS ACC failure stays available and unfaulted for ACC_FAULT_FRAMES_STANDBY,
+  # then counts as a fault; engaged ACC keeps the short grace.
+  seq = [2] + [10] * (ACC_FAULT_FRAMES_STANDBY + 5)
+  avail, faulted = _available_sequence(seq), _acc_faulted_sequence(seq, gear=4)
+  assert all(avail[:ACC_FAULT_FRAMES_STANDBY]) and not any(avail[ACC_FAULT_FRAMES_STANDBY + 1:])
+  assert not any(faulted[:ACC_FAULT_FRAMES_STANDBY]) and all(faulted[ACC_FAULT_FRAMES_STANDBY + 1:])
+  engaged = _acc_faulted_sequence([3] + [10] * (ACC_FAULT_FRAMES + 1), gear=4)
+  assert not any(engaged[:ACC_FAULT_FRAMES]) and engaged[-1]
+  # A 2.3 s highway fault from Standby (route 0000001b seg 7) rides through.
+  assert all(_available_sequence([2] + [10] * 234 + [2]))
 
 
 @pytest.mark.parametrize("acc_state", [9, 10])
