@@ -190,8 +190,8 @@ class TestFiskerRegenRequest(_FiskerTest):
     return self.safety.safety_tx_hook(common.make_msg(bus, 0x610, dat=bytes(d)))
 
   def _moving(self, moving):
-    d = bytearray(8)
-    d[2] = 1 if moving else 0   # ESP_0x115 front-right wheel speed
+    d = bytearray(bytes.fromhex("f9f840006f4000ff"))   # ESP_0x115 in Park (route 00000028): counter set, speed 0
+    d[3] = 1 if moving else 0                           # ESP_WhlSpd_RF low byte
     self.safety.safety_rx_hook(common.make_msg(0, 0x115, dat=bytes(d)))
 
   def test_needs_an_icc_frame_first(self):
@@ -242,6 +242,25 @@ class TestFiskerRegenRequest(_FiskerTest):
     self._icc()
     self.assertTrue(self._req(0))
     self.assertEqual(self.safety.safety_fwd_hook(0, 0x610), 2)
+
+
+class TestFiskerVehicleMoving(_FiskerTest):
+  """ESP_0x115 ESP_WhlSpd_RF (Motorola start 21, 14 bits): data[2] low 6 bits + data[3]. data[1] holds the
+  AliveCounter and must not count as speed."""
+
+  def _rx(self, hexframe):
+    self.safety.safety_rx_hook(common.make_msg(0, 0x115, dat=bytes.fromhex(hexframe)))
+
+  def test_parked_frames_are_not_moving(self):
+    for frame in ("f9f840006f4000ff", "a4f940006f4000ff", "43fa40006f4000ff", "1efb40006f4000ff"):   # route 00000028
+      self._rx(frame)
+      self.assertFalse(self.safety.get_vehicle_moving(), frame)
+
+  def test_speed_bits(self):
+    for b2, b3, moving in ((0x40, 0x00, False), (0x40, 0x01, True), (0x41, 0x00, True), (0x7F, 0xFF, True),
+                           (0xC0, 0x00, False)):
+      self._rx(f"00ff{b2:02x}{b3:02x}6f4000ff")
+      self.assertEqual(self.safety.get_vehicle_moving(), moving, (b2, b3))
 
 
 class TestFiskerCruiseState(_FiskerTest):

@@ -206,9 +206,10 @@ static void fisker_rx_hook(const CANPacket_t *msg) {
       brake_pressed = ((msg->data[1] >> 6) & 0x1U) != 0U;
     }
 
-    // ESP_0x115: front-right wheel speed (BE 14-bit @ start 21) -> vehicle_moving.
+    // ESP_0x115: front-right wheel speed (BE 14-bit @ start 21 -> data[2] low 6 bits + data[3]) -> vehicle_moving.
+    // (Read data[1..2] until 2026-12-21: data[1] is the AliveCounter, so the car always looked like it was moving.)
     if (msg->addr == 0x115U) {
-      int whl_rf = ((msg->data[1] & 0x3FU) << 8) | msg->data[2];
+      int whl_rf = ((msg->data[2] & 0x3FU) << 8) | msg->data[3];
       vehicle_moving = whl_rf > 0;
     }
 
